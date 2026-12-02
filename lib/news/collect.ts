@@ -73,14 +73,21 @@ function resolvePublisher(
   return { publisher: source.publisher, credibility: source.credibility };
 }
 
+/**
+ * How much of the article we actually hold.
+ *
+ * We never fetch article bodies — only the feed's title, link and description. So an item
+ * can be `metadata-only` at best, and claiming `full` because the description happened to
+ * be long was a lie that let the model assert things about a body it never saw. An earlier
+ * version did exactly that, and the validator kept catching the model overreaching as a
+ * result.
+ *
+ * `full` is reserved for the day a body-fetching stage exists. Nothing returns it today.
+ */
 function accessibilityFor(
-  credibility: NewsCredibility,
+  _credibility: NewsCredibility,
   description: string,
 ): AccessibilityStatus {
-  // An aggregator link is an opaque redirect that we cannot resolve to the publisher's
-  // page, so the body is unavailable by construction. Say so instead of implying we read it.
-  if (credibility === "aggregator-discovered") return "metadata-only";
-  if (description.trim().length >= 40) return "full";
   return description.trim() ? "metadata-only" : "inaccessible";
 }
 

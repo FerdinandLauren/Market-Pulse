@@ -214,16 +214,33 @@ export function normaliseValidationShape(value: unknown): unknown {
 
 /**
  * Extract every number-bearing token from a text, so we can check it against the source.
- * Deliberately broad: false positives are surfaced as warnings, not blocking errors.
+ *
+ * Deliberately broad, but two classes of token are not claims and are skipped:
+ *  - a bare four-digit year (1950–2099), which is a date, not a quantity
+ *  - a long digit run (6+ digits), which is an identifier: an article id, a phone number
+ * Both produced real false positives: a citation's publication date and the digits inside
+ * the source URL were reported as unsupported claims.
  */
 export function extractNumericClaims(text: string): string[] {
-  const matches = text.match(/\b\d+(?:[.,]\d+)?\s?(?:%|persen|juta|miliar|triliun|rb|ribu|tahun|bulan)?\b/gi);
-  if (!matches) return [];
-  // Single digits are kept: "3%" and "7%" are the most commonly invented statistics, and
-  // an earlier length filter silently discarded every one of them.
-  return Array.from(new Set(matches.map((value) => value.trim().toLowerCase()))).filter(
-    (value) => value.length > 0,
+  const matches = text.match(
+    /\b\d+(?:[.,]\d+)*\s?(?:%|persen|juta|miliar|triliun|rb|ribu|tahun|bulan|unit|rumah|orang)?\b/gi,
   );
+  if (!matches) return [];
+
+  const claims = matches
+    .map((value) => value.trim().toLowerCase())
+    .filter((value) => value.length > 0)
+    .filter((value) => {
+      const digits = value.replace(/[^\d]/g, "");
+      // A bare four-digit year is a date. "2026 unit" is a quantity and must survive.
+      const hasUnitSuffix = value !== digits;
+      if (!hasUnitSuffix && /^(19|20)\d{2}$/.test(digits)) return false;
+      // A long digit run is an identifier, not a quantity.
+      if (!hasUnitSuffix && digits.length >= 6) return false;
+      return true;
+    });
+
+  return Array.from(new Set(claims));
 }
 
 /**
@@ -295,20 +312,30 @@ function splitSentences(text: string): string[] {
     .filter(Boolean);
 }
 
-/** The numeric part of a claim: "2 juta" → "2", "4,5%" → "4,5". */
+/**
+ * The numeric part of a claim: "2 juta" → "2", "4,5%" → "4,5", "350,000" → "350".
+ *
+ * A separator followed by exactly three digits is a thousands group, not a decimal, so it
+ * is stripped here and re-allowed by `wholeTokenPattern`. Without this, a post writing
+ * "350,000" and a source writing "350.000" were treated as different quantities.
+ */
 function numericCore(claim: string): string {
-  const match = claim.match(/\d+(?:[.,]\d+)?/);
-  return match ? match[0] : claim;
+  const match = claim.match(/\d+(?:[.,]\d+)*/);
+  if (!match) return claim;
+  return match[0].replace(/(?:[.,]\d{3})+$/, "");
 }
 
 /**
  * A whole-token matcher for the numeric core. Digits and decimal/thousands separators on
  * either side disqualify the match, so "25" cannot be satisfied by the year "2025" and
  * "5" cannot be satisfied by the "5" inside "4,5".
+ *
+ * Thousands groups in either notation are allowed, so "350 ribu" is grounded by
+ * "350.000 unit" and by "350,000 unit".
  */
 function wholeTokenPattern(core: string): RegExp {
   const escaped = core.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<![\\d.,])${escaped}(?![\\d.,])`);
+  return new RegExp(`(?<![\\d.,])${escaped}(?:[.,]\\d{3})*(?![\\d.,])`);
 }
 
 /**
@@ -329,8 +356,15 @@ function isClaimGrounded(
 
   const claimTopics = topicAnchorsIn(claimSentence);
   if (claimTopics.size > 0) {
-    // The post names a subject: the source sentence carrying the number must name it too.
-    return matching.some((sentence) => sharesAny(claimTopics, topicAnchorsIn(sentence)));
+    // The post names a subject: the source sentence carrying the number must either name
+    // it too, or name no subject at all. A source fragment like "Kuota 100.000 unit belum
+    // terserap" inherits its subject from the previous sentence, so it is not a conflict.
+    // A sentence that *does* name a different subject is a conflict: that is how a 5%
+    // price rise was licensing a 5% mortgage rate.
+    return matching.some((sentence) => {
+      const sourceTopics = topicAnchorsIn(sentence);
+      return sourceTopics.size === 0 || sharesAny(claimTopics, sourceTopics);
+    });
   }
 
   // No topic anchor, so the number carries no subject of its own. Fall back to the unit:
@@ -343,13 +377,24 @@ function isClaimGrounded(
   });
 }
 
+export interface AttributionContext {
+  publisher: string;
+  url: string;
+}
+
 /**
  * Deterministic grounding check: numbers in the post that do not appear in the source
  * material are suspicious and must be reported even if the model approved the content.
+ *
+ * A sentence that is attribution — it names the publisher or links the article — is
+ * exempt. The date and id inside a citation are not claims about the world, and reporting
+ * them produced four false positives on a real post that ended with
+ * "Sumber: detikProperti, 27 November 2026 — https://…".
  */
 export function findUnsourcedNumbers(
   content: GeneratedContentBody,
   sourceText: string,
+  attribution?: AttributionContext,
 ): string[] {
   const sourceSentences = splitSentences(sourceText);
   const bodyText = [
@@ -360,10 +405,42 @@ export function findUnsourcedNumbers(
     ...content.carousel.map((slide) => `${slide.heading} ${slide.body}`),
   ].join(" \n ");
 
+  const publisherLower = attribution?.publisher.toLowerCase() ?? "";
+  const urlLower = attribution?.url.toLowerCase() ?? "";
+
+  /**
+   * Cut an attribution clause off the end of a sentence.
+   *
+   * Exempting the whole sentence was wrong: a caption written as one long line containing
+   * "Sumber: detikProperti" exempted every number in it, including a fabricated rate. Only
+   * the citation tail is exempt.
+   */
+  const stripAttribution = (sentence: string): string => {
+    let result = sentence;
+    const markers = ["sumber:", "source:", "sumber ", "ref:", "referensi:"];
+    for (const marker of markers) {
+      const index = result.toLowerCase().indexOf(marker);
+      if (index > 0) result = result.slice(0, index);
+    }
+    const urlIndex = result.toLowerCase().indexOf("http");
+    if (urlIndex > 0) result = result.slice(0, urlIndex);
+    if (urlLower) {
+      const sourceIndex = result.toLowerCase().indexOf(urlLower);
+      if (sourceIndex > 0) result = result.slice(0, sourceIndex);
+    }
+    if (publisherLower.length > 3) {
+      const publisherIndex = result.toLowerCase().indexOf(publisherLower);
+      if (publisherIndex > 0) result = result.slice(0, publisherIndex);
+    }
+    return result.trim();
+  };
+
   const reported = new Set<string>();
   for (const sentence of splitSentences(bodyText)) {
-    for (const claim of extractNumericClaims(sentence)) {
-      if (!isClaimGrounded(claim, sentence, sourceSentences)) reported.add(claim);
+    const claimText = stripAttribution(sentence);
+    if (!claimText) continue;
+    for (const claim of extractNumericClaims(claimText)) {
+      if (!isClaimGrounded(claim, claimText, sourceSentences)) reported.add(claim);
     }
   }
 
@@ -429,7 +506,10 @@ export function runDeterministicChecks(
   const lower = bodyText.toLowerCase();
 
   return {
-    unsourcedNumbers: findUnsourcedNumbers(content, sourceText),
+    unsourcedNumbers: findUnsourcedNumbers(content, sourceText, {
+      publisher: newsItem.publisher,
+      url: newsItem.url,
+    }),
     bannedPhrases: BANNED_PHRASES.filter((phrase) => lower.includes(phrase)),
     advicePhrases: ADVICE_PATTERNS.filter((pattern) => pattern.test(bodyText)).map((p) => p.source),
     stale: isStale(newsItem, freshnessWindowDays, now),

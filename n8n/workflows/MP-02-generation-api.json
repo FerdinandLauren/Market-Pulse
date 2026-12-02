@@ -1,0 +1,369 @@
+﻿{
+    "name":  "MP-02 MarketPulse Generation API",
+    "nodes":  [
+                  {
+                      "id":  "8430cd00-0c93-47e5-93cd-d0334d42eeb2",
+                      "name":  "MarketPulse Generation Webhook",
+                      "type":  "n8n-nodes-base.webhook",
+                      "typeVersion":  2.1,
+                      "position":  [
+                                       0,
+                                       288
+                                   ],
+                      "parameters":  {
+                                         "httpMethod":  "POST",
+                                         "path":  "marketpulse/generate",
+                                         "authentication":  "none",
+                                         "responseMode":  "responseNode",
+                                         "options":  {
+
+                                                     }
+                                     },
+                      "webhookId":  "37269f6b-5135-4fb2-9134-dddd5b77ff92",
+                      "notes":  "POST /webhook/marketpulse/generate. Responds through Respond to Webhook nodes so a failure still returns JSON."
+                  },
+                  {
+                      "id":  "4ec3c75a-bb01-4269-ab7f-46109cde61bd",
+                      "name":  "Validate Generation Request",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       224,
+                                       288
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// Validate the untrusted webhook body against the Mp02Request contract.\n// Mirrors Mp02RequestSchema in lib/types.ts: required keys present, unknown keys\n// rejected (the schema is .strict()), every enum and numeric range enforced.\n// NOTE: this runs inside the n8n Code sandbox, which has no URL constructor, so\n// absolute-URL checks are done by hand instead of with new URL().\nconst OBJECTIVES = [\u0027education\u0027, \u0027awareness\u0027, \u0027engagement\u0027, \u0027myth-vs-fact\u0027, \u0027practical-guidance\u0027, \u0027market-insight\u0027];\nconst FORMATS = [\u0027single-image\u0027, \u0027carousel\u0027, \u0027educational-caption\u0027];\nconst TONES = [\u0027educational\u0027, \u0027conversational\u0027, \u0027authoritative\u0027, \u0027reassuring\u0027, \u0027plain-spoken\u0027];\nconst CREDIBILITY = [\u0027official\u0027, \u0027major-publisher\u0027, \u0027aggregator-discovered\u0027];\nconst ALLOWED = [\u0027requestId\u0027, \u0027newsItemId\u0027, \u0027objective\u0027, \u0027format\u0027, \u0027tone\u0027, \u0027freshnessWindowDays\u0027, \u0027maxItems\u0027, \u0027minRelevanceScore\u0027, \u0027sources\u0027, \u0027llm\u0027];\nconst MAX_SOURCES = 50;\n\nconst incoming = $input.first().json || {};\nconst body = (incoming.body \u0026\u0026 typeof incoming.body === \u0027object\u0027 \u0026\u0026 !Array.isArray(incoming.body)) ? incoming.body : incoming;\nconst rawId = typeof body.requestId === \u0027string\u0027 \u0026\u0026 body.requestId.length \u003e 0 ? body.requestId.slice(0, 128) : null;\n\nconst reject = function (message) {\n  return [{ json: { accepted: false, request: null, requestId: rawId, error: { code: \u0027INVALID_REQUEST\u0027, stage: null, message: String(message).slice(0, 900) } } }];\n};\nconst isPlainObject = function (v) { return v !== null \u0026\u0026 typeof v === \u0027object\u0027 \u0026\u0026 !Array.isArray(v); };\nconst isHttpUrl = function (v) {\n  if (typeof v !== \u0027string\u0027 || v.length \u003c 8 || v.length \u003e 2048) return false;\n  const lower = v.toLowerCase();\n  let rest = null;\n  if (lower.indexOf(\u0027https://\u0027) === 0) { rest = v.slice(8); }\n  else if (lower.indexOf(\u0027http://\u0027) === 0) { rest = v.slice(7); }\n  else { return false; }\n  if (rest.length === 0 || rest.charAt(0) === \u0027/\u0027) return false;\n  for (let i = 0; i \u003c v.length; i++) { if (v.charCodeAt(i) \u003c= 32) return false; }\n  return true;\n};\nconst isIntInRange = function (v, min, max) { return typeof v === \u0027number\u0027 \u0026\u0026 !isNaN(v) \u0026\u0026 Math.floor(v) === v \u0026\u0026 v \u003e= min \u0026\u0026 v \u003c= max; };\n\nif (!isPlainObject(body)) return reject(\u0027The request body must be a JSON object.\u0027);\nconst keys = Object.keys(body);\nfor (let i = 0; i \u003c keys.length; i++) {\n  if (ALLOWED.indexOf(keys[i]) === -1) return reject(\u0027Unknown request field: \u0027 + keys[i] + \u0027. The Mp02Request contract is strict.\u0027);\n}\nif (rawId === null) return reject(\u0027requestId is required and must be a non-empty string of at most 128 characters.\u0027);\nif (body.newsItemId !== undefined \u0026\u0026 (typeof body.newsItemId !== \u0027string\u0027 || body.newsItemId.length === 0 || body.newsItemId.length \u003e 128)) return reject(\u0027newsItemId must be a non-empty string of at most 128 characters when present.\u0027);\nif (OBJECTIVES.indexOf(body.objective) === -1) return reject(\u0027objective must be one of: \u0027 + OBJECTIVES.join(\u0027, \u0027) + \u0027.\u0027);\nif (FORMATS.indexOf(body.format) === -1) return reject(\u0027format must be one of: \u0027 + FORMATS.join(\u0027, \u0027) + \u0027.\u0027);\nif (TONES.indexOf(body.tone) === -1) return reject(\u0027tone must be one of: \u0027 + TONES.join(\u0027, \u0027) + \u0027.\u0027);\nif (body.freshnessWindowDays !== undefined \u0026\u0026 !isIntInRange(body.freshnessWindowDays, 1, 365)) return reject(\u0027freshnessWindowDays must be an integer between 1 and 365 when present.\u0027);\nif (body.maxItems !== undefined \u0026\u0026 !isIntInRange(body.maxItems, 1, 50)) return reject(\u0027maxItems must be an integer between 1 and 50 when present.\u0027);\nif (body.minRelevanceScore !== undefined \u0026\u0026 !isIntInRange(body.minRelevanceScore, 0, 100)) return reject(\u0027minRelevanceScore must be an integer between 0 and 100 when present.\u0027);\n\nif (!Array.isArray(body.sources) || body.sources.length \u003c 1 || body.sources.length \u003e MAX_SOURCES) return reject(\u0027sources must be an array of 1 to \u0027 + MAX_SOURCES + \u0027 feed entries.\u0027);\nconst sources = [];\nfor (let i = 0; i \u003c body.sources.length; i++) {\n  const s = body.sources[i];\n  if (!isPlainObject(s)) return reject(\u0027sources[\u0027 + i + \u0027] must be an object with publisher, feedUrl and credibility.\u0027);\n  const sKeys = Object.keys(s);\n  for (let k = 0; k \u003c sKeys.length; k++) {\n    if ([\u0027publisher\u0027, \u0027feedUrl\u0027, \u0027credibility\u0027].indexOf(sKeys[k]) === -1) return reject(\u0027Unknown field in sources[\u0027 + i + \u0027]: \u0027 + sKeys[k] + \u0027.\u0027);\n  }\n  if (typeof s.publisher !== \u0027string\u0027 || s.publisher.length === 0 || s.publisher.length \u003e 120) return reject(\u0027sources[\u0027 + i + \u0027].publisher must be a non-empty string of at most 120 characters.\u0027);\n  if (!isHttpUrl(s.feedUrl)) return reject(\u0027sources[\u0027 + i + \u0027].feedUrl must be an absolute http(s) URL.\u0027);\n  if (CREDIBILITY.indexOf(s.credibility) === -1) return reject(\u0027sources[\u0027 + i + \u0027].credibility must be one of: \u0027 + CREDIBILITY.join(\u0027, \u0027) + \u0027.\u0027);\n  sources.push({ publisher: s.publisher, feedUrl: s.feedUrl, credibility: s.credibility });\n}\n\nlet llm = null;\nif (body.llm !== undefined) {\n  const l = body.llm;\n  if (!isPlainObject(l)) return reject(\u0027llm must be an object when present.\u0027);\n  const lKeys = Object.keys(l);\n  for (let k = 0; k \u003c lKeys.length; k++) {\n    if ([\u0027baseUrl\u0027, \u0027model\u0027, \u0027temperature\u0027, \u0027maxTokens\u0027].indexOf(lKeys[k]) === -1) return reject(\u0027Unknown field in llm: \u0027 + lKeys[k] + \u0027.\u0027);\n  }\n  if (l.baseUrl !== undefined \u0026\u0026 !isHttpUrl(l.baseUrl)) return reject(\u0027llm.baseUrl must be an absolute http(s) URL when present.\u0027);\n  if (l.model !== undefined \u0026\u0026 (typeof l.model !== \u0027string\u0027 || l.model.length === 0 || l.model.length \u003e 120)) return reject(\u0027llm.model must be a non-empty string of at most 120 characters when present.\u0027);\n  if (l.temperature !== undefined \u0026\u0026 (typeof l.temperature !== \u0027number\u0027 || isNaN(l.temperature) || l.temperature \u003c 0 || l.temperature \u003e 2)) return reject(\u0027llm.temperature must be a number between 0 and 2 when present.\u0027);\n  if (l.maxTokens !== undefined \u0026\u0026 !isIntInRange(l.maxTokens, 256, 32000)) return reject(\u0027llm.maxTokens must be an integer between 256 and 32000 when present.\u0027);\n  llm = {};\n  if (l.baseUrl !== undefined) llm.baseUrl = l.baseUrl;\n  if (l.model !== undefined) llm.model = l.model;\n  if (l.temperature !== undefined) llm.temperature = l.temperature;\n  if (l.maxTokens !== undefined) llm.maxTokens = l.maxTokens;\n}\n\nconst request = { requestId: rawId, objective: body.objective, format: body.format, tone: body.tone, sources: sources };\nif (body.newsItemId !== undefined) request.newsItemId = body.newsItemId;\nif (body.freshnessWindowDays !== undefined) request.freshnessWindowDays = body.freshnessWindowDays;\nif (body.maxItems !== undefined) request.maxItems = body.maxItems;\nif (body.minRelevanceScore !== undefined) request.minRelevanceScore = body.minRelevanceScore;\nif (llm !== null) request.llm = llm;\n\nreturn [{ json: { accepted: true, request: request, requestId: rawId, error: null } }];"
+                                     },
+                      "notes":  "Enforces the strict Mp02Request contract from lib/types.ts and normalises the webhook body."
+                  },
+                  {
+                      "id":  "ef82eeac-0b69-4f5a-a5d3-846e18427d96",
+                      "name":  "Request Valid?",
+                      "type":  "n8n-nodes-base.if",
+                      "typeVersion":  2.2,
+                      "position":  [
+                                       448,
+                                       288
+                                   ],
+                      "parameters":  {
+                                         "conditions":  {
+                                                            "options":  {
+                                                                            "caseSensitive":  true,
+                                                                            "leftValue":  "",
+                                                                            "typeValidation":  "strict"
+                                                                        },
+                                                            "conditions":  [
+                                                                               {
+                                                                                   "leftValue":  "={{ $json.accepted }}",
+                                                                                   "operator":  {
+                                                                                                    "type":  "boolean",
+                                                                                                    "operation":  "true",
+                                                                                                    "singleValue":  true
+                                                                                                }
+                                                                               }
+                                                                           ],
+                                                            "combinator":  "and"
+                                                        }
+                                     }
+                  },
+                  {
+                      "id":  "e5dc2e31-1736-4b19-81d1-99d0949c6fb1",
+                      "name":  "Prepare Pipeline Request",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       672,
+                                       192
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// Hand the validated Mp02Request to MP-01 unchanged. MP-01\u0027s Execute Workflow\n// trigger accepts all data, so its first item must be the request object itself.\nreturn [{ json: $input.first().json.request }];"
+                                     },
+                      "notes":  "Passes the validated Mp02Request to MP-01 with no wrapper."
+                  },
+                  {
+                      "id":  "3b2e5477-e1a1-49d5-9edd-01b669c6c786",
+                      "name":  "Run MP-01 Pipeline",
+                      "type":  "n8n-nodes-base.executeWorkflow",
+                      "typeVersion":  1.3,
+                      "position":  [
+                                       896,
+                                       192
+                                   ],
+                      "parameters":  {
+                                         "source":  "database",
+                                         "workflowId":  {
+                                                            "__rl":  true,
+                                                            "mode":  "id",
+                                                            "value":  "0iAl2S24GjZnFBFF",
+                                                            "cachedResultName":  "MP-01 Core News-to-Content Pipeline"
+                                                        },
+                                         "mode":  "once",
+                                         "options":  {
+                                                         "waitForSubWorkflow":  true
+                                                     }
+                                     },
+                      "notes":  "Calls MP-01 Core News-to-Content Pipeline (0iAl2S24GjZnFBFF) and waits for its structured result.",
+                      "onError":  "continueErrorOutput"
+                  },
+                  {
+                      "id":  "9ab95739-f07f-4398-b435-0dbd54ce1b49",
+                      "name":  "Pipeline Returned Success?",
+                      "type":  "n8n-nodes-base.if",
+                      "typeVersion":  2.2,
+                      "position":  [
+                                       1120,
+                                       96
+                                   ],
+                      "parameters":  {
+                                         "conditions":  {
+                                                            "options":  {
+                                                                            "caseSensitive":  true,
+                                                                            "leftValue":  "",
+                                                                            "typeValidation":  "strict"
+                                                                        },
+                                                            "conditions":  [
+                                                                               {
+                                                                                   "leftValue":  "={{ $json.ok }}",
+                                                                                   "operator":  {
+                                                                                                    "type":  "boolean",
+                                                                                                    "operation":  "true",
+                                                                                                    "singleValue":  true
+                                                                                                }
+                                                                               }
+                                                                           ],
+                                                            "combinator":  "and"
+                                                        }
+                                     }
+                  },
+                  {
+                      "id":  "bb79df27-8312-4578-a2b1-b42e590a2770",
+                      "name":  "Respond Generation Result",
+                      "type":  "n8n-nodes-base.respondToWebhook",
+                      "typeVersion":  1.5,
+                      "position":  [
+                                       1344,
+                                       0
+                                   ],
+                      "parameters":  {
+                                         "respondWith":  "json",
+                                         "responseBody":  "={{ JSON.stringify($json) }}",
+                                         "options":  {
+                                                         "responseCode":  200,
+                                                         "responseHeaders":  {
+                                                                                 "entries":  [
+                                                                                                 {
+                                                                                                     "name":  "Content-Type",
+                                                                                                     "value":  "application/json"
+                                                                                                 }
+                                                                                             ]
+                                                                             }
+                                                     }
+                                     }
+                  },
+                  {
+                      "id":  "d5ca4aa8-c171-47cd-a99d-0910d8883999",
+                      "name":  "Respond Pipeline Failure",
+                      "type":  "n8n-nodes-base.respondToWebhook",
+                      "typeVersion":  1.5,
+                      "position":  [
+                                       1344,
+                                       192
+                                   ],
+                      "parameters":  {
+                                         "respondWith":  "json",
+                                         "responseBody":  "={{ JSON.stringify($json) }}",
+                                         "options":  {
+                                                         "responseCode":  422,
+                                                         "responseHeaders":  {
+                                                                                 "entries":  [
+                                                                                                 {
+                                                                                                     "name":  "Content-Type",
+                                                                                                     "value":  "application/json"
+                                                                                                 }
+                                                                                             ]
+                                                                             }
+                                                     }
+                                     }
+                  },
+                  {
+                      "id":  "2b919ce3-02d3-4d77-9dcd-19ad005bdc6a",
+                      "name":  "Respond Invalid Request",
+                      "type":  "n8n-nodes-base.respondToWebhook",
+                      "typeVersion":  1.5,
+                      "position":  [
+                                       672,
+                                       384
+                                   ],
+                      "parameters":  {
+                                         "respondWith":  "json",
+                                         "responseBody":  "={{ JSON.stringify({ ok: false, requestId: $json.requestId, executionId: String($execution.id), error: $json.error }) }}",
+                                         "options":  {
+                                                         "responseCode":  400,
+                                                         "responseHeaders":  {
+                                                                                 "entries":  [
+                                                                                                 {
+                                                                                                     "name":  "Content-Type",
+                                                                                                     "value":  "application/json"
+                                                                                                 }
+                                                                                             ]
+                                                                             }
+                                                     }
+                                     }
+                  },
+                  {
+                      "id":  "ba9e388a-5725-4a03-adc4-21b34be10c59",
+                      "name":  "Build Internal Error",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       1120,
+                                       384
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// The sub-workflow threw instead of returning a payload. Turn that into an\n// Mp02Error so the caller still receives JSON, never an HTML error page.\nconst source = $input.first().json || {};\nconst prepared = $(\u0027Prepare Pipeline Request\u0027).first().json || {};\nconst rawMessage = (source.error \u0026\u0026 source.error.message) ? source.error.message : (source.message || \u0027The MP-01 pipeline failed before returning a result.\u0027);\nreturn [{ json: {\n  ok: false,\n  requestId: typeof prepared.requestId === \u0027string\u0027 ? prepared.requestId : null,\n  executionId: String($execution.id),\n  error: { code: \u0027INTERNAL_ERROR\u0027, stage: null, message: String(rawMessage).slice(0, 900) }\n} }];"
+                                     },
+                      "notes":  "Converts a thrown sub-workflow error into an Mp02Error payload."
+                  },
+                  {
+                      "id":  "945cc205-e3f9-47e7-ad3c-3533b2cd419f",
+                      "name":  "Respond Internal Failure",
+                      "type":  "n8n-nodes-base.respondToWebhook",
+                      "typeVersion":  1.5,
+                      "position":  [
+                                       1344,
+                                       384
+                                   ],
+                      "parameters":  {
+                                         "respondWith":  "json",
+                                         "responseBody":  "={{ JSON.stringify($json) }}",
+                                         "options":  {
+                                                         "responseCode":  500,
+                                                         "responseHeaders":  {
+                                                                                 "entries":  [
+                                                                                                 {
+                                                                                                     "name":  "Content-Type",
+                                                                                                     "value":  "application/json"
+                                                                                                 }
+                                                                                             ]
+                                                                             }
+                                                     }
+                                     }
+                  }
+              ],
+    "connections":  {
+                        "MarketPulse Generation Webhook":  {
+                                                               "main":  [
+                                                                            [
+                                                                                {
+                                                                                    "node":  "Validate Generation Request",
+                                                                                    "type":  "main",
+                                                                                    "index":  0
+                                                                                }
+                                                                            ]
+                                                                        ]
+                                                           },
+                        "Validate Generation Request":  {
+                                                            "main":  [
+                                                                         [
+                                                                             {
+                                                                                 "node":  "Request Valid?",
+                                                                                 "type":  "main",
+                                                                                 "index":  0
+                                                                             }
+                                                                         ]
+                                                                     ]
+                                                        },
+                        "Request Valid?":  {
+                                               "main":  [
+                                                            [
+                                                                {
+                                                                    "node":  "Prepare Pipeline Request",
+                                                                    "type":  "main",
+                                                                    "index":  0
+                                                                }
+                                                            ],
+                                                            [
+                                                                {
+                                                                    "node":  "Respond Invalid Request",
+                                                                    "type":  "main",
+                                                                    "index":  0
+                                                                }
+                                                            ]
+                                                        ]
+                                           },
+                        "Prepare Pipeline Request":  {
+                                                         "main":  [
+                                                                      [
+                                                                          {
+                                                                              "node":  "Run MP-01 Pipeline",
+                                                                              "type":  "main",
+                                                                              "index":  0
+                                                                          }
+                                                                      ]
+                                                                  ]
+                                                     },
+                        "Run MP-01 Pipeline":  {
+                                                   "main":  [
+                                                                [
+                                                                    {
+                                                                        "node":  "Pipeline Returned Success?",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ],
+                                                                [
+                                                                    {
+                                                                        "node":  "Build Internal Error",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ]
+                                                            ]
+                                               },
+                        "Pipeline Returned Success?":  {
+                                                           "main":  [
+                                                                        [
+                                                                            {
+                                                                                "node":  "Respond Generation Result",
+                                                                                "type":  "main",
+                                                                                "index":  0
+                                                                            }
+                                                                        ],
+                                                                        [
+                                                                            {
+                                                                                "node":  "Respond Pipeline Failure",
+                                                                                "type":  "main",
+                                                                                "index":  0
+                                                                            }
+                                                                        ]
+                                                                    ]
+                                                       },
+                        "Build Internal Error":  {
+                                                     "main":  [
+                                                                  [
+                                                                      {
+                                                                          "node":  "Respond Internal Failure",
+                                                                          "type":  "main",
+                                                                          "index":  0
+                                                                      }
+                                                                  ]
+                                                              ]
+                                                 }
+                    },
+    "settings":  {
+                     "executionOrder":  "v1",
+                     "executionTimeout":  300,
+                     "saveDataSuccessExecution":  "all",
+                     "saveDataErrorExecution":  "all",
+                     "availableInMCP":  true
+                 },
+    "active":  false,
+    "description":  "Public HTTP entry point for MarketPulse generation: validates the Mp02Request contract, runs MP-01, and always answers with structured JSON.",
+    "meta":  {
+                 "aiBuilderAssisted":  true,
+                 "builderVariant":  "mcp"
+             }
+}

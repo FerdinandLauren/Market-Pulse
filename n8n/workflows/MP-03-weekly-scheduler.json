@@ -1,0 +1,262 @@
+﻿{
+    "name":  "MP-03 Weekly Property Content Scheduler",
+    "nodes":  [
+                  {
+                      "id":  "1fc3ff68-06ac-4170-bb13-52c90431205d",
+                      "name":  "Weekly Schedule Trigger",
+                      "type":  "n8n-nodes-base.scheduleTrigger",
+                      "typeVersion":  1.2,
+                      "position":  [
+                                       0,
+                                       128
+                                   ],
+                      "parameters":  {
+                                         "rule":  {
+                                                      "interval":  [
+                                                                       {
+                                                                           "field":  "cronExpression",
+                                                                           "expression":  "0 8 * * 1"
+                                                                       }
+                                                                   ]
+                                                  }
+                                     },
+                      "notes":  "Every Monday at 08:00 in the workflow timezone (Asia/Jakarta)."
+                  },
+                  {
+                      "id":  "b8086682-072d-4a07-ac86-cdc9a2bb9e64",
+                      "name":  "Configured Sources",
+                      "type":  "n8n-nodes-base.set",
+                      "typeVersion":  3.4,
+                      "position":  [
+                                       224,
+                                       128
+                                   ],
+                      "parameters":  {
+                                         "mode":  "raw",
+                                         "jsonOutput":  "{\n  \"objective\": \"market-insight\",\n  \"format\": \"carousel\",\n  \"tone\": \"conversational\",\n  \"freshnessWindowDays\": 7,\n  \"maxItems\": 20,\n  \"minRelevanceScore\": 40,\n  \"sources\": [\n    { \"publisher\": \"detikProperti\", \"feedUrl\": \"https://www.detik.com/properti/rss\", \"credibility\": \"major-publisher\" },\n    { \"publisher\": \"ANTARA Ekonomi\", \"feedUrl\": \"https://www.antaranews.com/rss/ekonomi.xml\", \"credibility\": \"major-publisher\" },\n    { \"publisher\": \"CNN Indonesia Ekonomi\", \"feedUrl\": \"https://www.cnnindonesia.com/ekonomi/rss\", \"credibility\": \"major-publisher\" }\n  ],\n  \"llm\": {\n    \"baseUrl\": \"https://api.openai.com/v1\",\n    \"model\": \"gpt-4o-mini\",\n    \"temperature\": 0.3,\n    \"maxTokens\": 2000\n  }\n}"
+                                     },
+                      "notes":  "Single place to configure feeds, generation settings and the LLM endpoint for the weekly run. No credentials live here."
+                  },
+                  {
+                      "id":  "23e1449a-740c-4dad-ad1a-23338e6747bf",
+                      "name":  "Build Weekly Request",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       448,
+                                       128
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// Turn the values from the Configured Sources node into a valid Mp02Request.\n// This is the only place the scheduled run gets its feeds and generation settings.\nconst cfg = $input.first().json || {};\nconst sources = Array.isArray(cfg.sources) ? cfg.sources : [];\nif (sources.length === 0) {\n  throw new Error(\u0027No news sources are configured. Add at least one { publisher, feedUrl, credibility } entry to the \"Configured Sources\" node before enabling this workflow.\u0027);\n}\nconst stamp = new Date().toISOString().replace(/[^0-9]/g, \u0027\u0027).slice(0, 14);\nconst request = {\n  requestId: \u0027mp-weekly-\u0027 + stamp,\n  objective: cfg.objective,\n  format: cfg.format,\n  tone: cfg.tone,\n  freshnessWindowDays: cfg.freshnessWindowDays,\n  maxItems: cfg.maxItems,\n  minRelevanceScore: cfg.minRelevanceScore,\n  sources: sources\n};\nif (cfg.llm \u0026\u0026 typeof cfg.llm === \u0027object\u0027) { request.llm = cfg.llm; }\nreturn [{ json: request }];"
+                                     },
+                      "notes":  "Assembles a valid Mp02Request and stamps a unique requestId."
+                  },
+                  {
+                      "id":  "4287e31a-61e1-4b1a-b694-ea43a8c7a09f",
+                      "name":  "Run MP-01 Weekly Pipeline",
+                      "type":  "n8n-nodes-base.executeWorkflow",
+                      "typeVersion":  1.3,
+                      "position":  [
+                                       672,
+                                       128
+                                   ],
+                      "parameters":  {
+                                         "source":  "database",
+                                         "workflowId":  {
+                                                            "__rl":  true,
+                                                            "mode":  "id",
+                                                            "value":  "0iAl2S24GjZnFBFF",
+                                                            "cachedResultName":  "MP-01 Core News-to-Content Pipeline"
+                                                        },
+                                         "mode":  "once",
+                                         "options":  {
+                                                         "waitForSubWorkflow":  true
+                                                     }
+                                     },
+                      "notes":  "Calls MP-01 Core News-to-Content Pipeline (0iAl2S24GjZnFBFF) and waits for its structured result.",
+                      "onError":  "continueErrorOutput"
+                  },
+                  {
+                      "id":  "5ed4a162-9447-4c4e-831e-bb2d804bc50b",
+                      "name":  "Pipeline Succeeded?",
+                      "type":  "n8n-nodes-base.if",
+                      "typeVersion":  2.2,
+                      "position":  [
+                                       896,
+                                       48
+                                   ],
+                      "parameters":  {
+                                         "conditions":  {
+                                                            "options":  {
+                                                                            "caseSensitive":  true,
+                                                                            "leftValue":  "",
+                                                                            "typeValidation":  "strict"
+                                                                        },
+                                                            "conditions":  [
+                                                                               {
+                                                                                   "leftValue":  "={{ $json.ok }}",
+                                                                                   "operator":  {
+                                                                                                    "type":  "boolean",
+                                                                                                    "operation":  "true",
+                                                                                                    "singleValue":  true
+                                                                                                }
+                                                                               }
+                                                                           ],
+                                                            "combinator":  "and"
+                                                        }
+                                     }
+                  },
+                  {
+                      "id":  "260c96c7-fe62-47ca-9182-ae82d8cab023",
+                      "name":  "Log Weekly Success",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       1120,
+                                       0
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// A readable record of a successful weekly run. Nothing is published anywhere:\n// the generated package is staged for human review.\nconst result = $input.first().json || {};\nconst request = $(\u0027Build Weekly Request\u0027).first().json || {};\nconst validation = result.validation || null;\nreturn [{ json: {\n  status: \u0027succeeded\u0027,\n  requestId: result.requestId || request.requestId || null,\n  pipelineExecutionId: result.executionId || null,\n  generatedAt: result.generatedAt || null,\n  selectedNewsItemId: result.selectedNewsItemId || null,\n  newsItemCount: Array.isArray(result.newsItems) ? result.newsItems.length : 0,\n  validationScore: validation ? validation.overallScore : null,\n  approvalRecommendation: validation ? validation.approvalRecommendation : null,\n  blockingIssues: validation ? validation.blockingIssues : null,\n  note: \u0027Content is staged for human review. This workflow never publishes to Instagram.\u0027\n} }];"
+                                     },
+                      "notes":  "Writes a readable success record. Publishing to Instagram is deliberately not part of this workflow."
+                  },
+                  {
+                      "id":  "77f3b2ba-6fce-40a0-87a6-ea9f9373e822",
+                      "name":  "Weekly Run Finished",
+                      "type":  "n8n-nodes-base.noOp",
+                      "typeVersion":  1,
+                      "position":  [
+                                       1344,
+                                       128
+                                   ],
+                      "parameters":  {
+
+                                     },
+                      "notes":  "Single terminal node so both branches leave a preserved execution record."
+                  },
+                  {
+                      "id":  "cf539308-30f7-414d-b5e4-7944bb93a388",
+                      "name":  "Report Weekly Failure",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       1120,
+                                       224
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// One clear failure report for both failure shapes:\n// an Mp02Error payload returned by MP-01, or an n8n node error from the sub-workflow.\nconst source = $input.first().json || {};\nconst request = $(\u0027Build Weekly Request\u0027).first().json || {};\nlet code = \u0027INTERNAL_ERROR\u0027;\nlet stage = null;\nlet message = \u0027The weekly run failed without a message.\u0027;\nif (source.error \u0026\u0026 typeof source.error === \u0027object\u0027 \u0026\u0026 typeof source.error.code === \u0027string\u0027) {\n  code = source.error.code;\n  stage = source.error.stage || null;\n  message = source.error.message || message;\n} else if (source.error \u0026\u0026 typeof source.error === \u0027object\u0027 \u0026\u0026 source.error.message) {\n  message = String(source.error.message);\n} else if (typeof source.message === \u0027string\u0027 \u0026\u0026 source.message) {\n  message = source.message;\n}\nreturn [{ json: {\n  status: \u0027failed\u0027,\n  requestId: request.requestId || null,\n  executedAt: new Date().toISOString(),\n  code: code,\n  stage: stage,\n  message: String(message).slice(0, 900),\n  action: \u0027Nothing was published. Open the MP-01 execution log for this run, fix the cause, then run MP-03 manually.\u0027\n} }];"
+                                     },
+                      "notes":  "Writes one clear failure record for either failure shape."
+                  }
+              ],
+    "connections":  {
+                        "Weekly Schedule Trigger":  {
+                                                        "main":  [
+                                                                     [
+                                                                         {
+                                                                             "node":  "Configured Sources",
+                                                                             "type":  "main",
+                                                                             "index":  0
+                                                                         }
+                                                                     ]
+                                                                 ]
+                                                    },
+                        "Configured Sources":  {
+                                                   "main":  [
+                                                                [
+                                                                    {
+                                                                        "node":  "Build Weekly Request",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ]
+                                                            ]
+                                               },
+                        "Build Weekly Request":  {
+                                                     "main":  [
+                                                                  [
+                                                                      {
+                                                                          "node":  "Run MP-01 Weekly Pipeline",
+                                                                          "type":  "main",
+                                                                          "index":  0
+                                                                      }
+                                                                  ]
+                                                              ]
+                                                 },
+                        "Run MP-01 Weekly Pipeline":  {
+                                                          "main":  [
+                                                                       [
+                                                                           {
+                                                                               "node":  "Pipeline Succeeded?",
+                                                                               "type":  "main",
+                                                                               "index":  0
+                                                                           }
+                                                                       ],
+                                                                       [
+                                                                           {
+                                                                               "node":  "Report Weekly Failure",
+                                                                               "type":  "main",
+                                                                               "index":  0
+                                                                           }
+                                                                       ]
+                                                                   ]
+                                                      },
+                        "Pipeline Succeeded?":  {
+                                                    "main":  [
+                                                                 [
+                                                                     {
+                                                                         "node":  "Log Weekly Success",
+                                                                         "type":  "main",
+                                                                         "index":  0
+                                                                     }
+                                                                 ],
+                                                                 [
+                                                                     {
+                                                                         "node":  "Report Weekly Failure",
+                                                                         "type":  "main",
+                                                                         "index":  0
+                                                                     }
+                                                                 ]
+                                                             ]
+                                                },
+                        "Log Weekly Success":  {
+                                                   "main":  [
+                                                                [
+                                                                    {
+                                                                        "node":  "Weekly Run Finished",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ]
+                                                            ]
+                                               },
+                        "Report Weekly Failure":  {
+                                                      "main":  [
+                                                                   [
+                                                                       {
+                                                                           "node":  "Weekly Run Finished",
+                                                                           "type":  "main",
+                                                                           "index":  0
+                                                                       }
+                                                                   ]
+                                                               ]
+                                                  }
+                    },
+    "settings":  {
+                     "timezone":  "Asia/Jakarta",
+                     "executionOrder":  "v1",
+                     "executionTimeout":  600,
+                     "saveDataSuccessExecution":  "all",
+                     "saveDataErrorExecution":  "all",
+                     "availableInMCP":  true
+                 },
+    "active":  false,
+    "description":  "Weekly scheduled MarketPulse run: every Monday 08:00 Asia/Jakarta it builds a configured request, runs MP-01, and records success or a clear failure report. Never publishes to Instagram.",
+    "meta":  {
+                 "aiBuilderAssisted":  true,
+                 "builderVariant":  "mcp"
+             }
+}

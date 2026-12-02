@@ -1,0 +1,746 @@
+﻿{
+    "name":  "MP-01 Core News-to-Content Pipeline",
+    "nodes":  [
+                  {
+                      "id":  "cd74f705-3ebe-4293-bd20-c62e952df9ac",
+                      "name":  "Pipeline Request",
+                      "type":  "n8n-nodes-base.executeWorkflowTrigger",
+                      "typeVersion":  1.3,
+                      "position":  [
+                                       -200,
+                                       300
+                                   ],
+                      "parameters":  {
+                                         "inputSource":  "passthrough"
+                                     }
+                  },
+                  {
+                      "id":  "ec9da4b6-08cd-4fa9-b4bb-e94c82d4721d",
+                      "name":  "Resolve Request Defaults",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       0,
+                                       300
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "const src = $input.first().json || {};\nconst OBJECTIVES = [\u0027education\u0027,\u0027awareness\u0027,\u0027engagement\u0027,\u0027myth-vs-fact\u0027,\u0027practical-guidance\u0027,\u0027market-insight\u0027];\nconst FORMATS = [\u0027single-image\u0027,\u0027carousel\u0027,\u0027educational-caption\u0027];\nconst TONES = [\u0027educational\u0027,\u0027conversational\u0027,\u0027authoritative\u0027,\u0027reassuring\u0027,\u0027plain-spoken\u0027];\nconst pickEnum = function (v, allowed, fb) { return allowed.indexOf(v) !== -1 ? v : fb; };\nconst clampInt = function (v, min, max, fb) { const n = parseInt(v, 10); if (isNaN(n)) return fb; return Math.min(max, Math.max(min, n)); };\nconst sources = Array.isArray(src.sources) ? src.sources : [];\nconst llmIn = src.llm || {};\nreturn [{ json: {\n  requestId: typeof src.requestId === \u0027string\u0027 \u0026\u0026 src.requestId ? src.requestId.slice(0, 128) : \u0027mp-unknown-\u0027 + Date.now(),\n  newsItemId: typeof src.newsItemId === \u0027string\u0027 ? src.newsItemId : null,\n  objective: pickEnum(src.objective, OBJECTIVES, \u0027education\u0027),\n  format: pickEnum(src.format, FORMATS, \u0027carousel\u0027),\n  tone: pickEnum(src.tone, TONES, \u0027conversational\u0027),\n  freshnessWindowDays: clampInt(src.freshnessWindowDays, 1, 365, 7),\n  maxItems: clampInt(src.maxItems, 1, 50, 20),\n  minRelevanceScore: clampInt(src.minRelevanceScore, 0, 100, 40),\n  sources: sources,\n  llm: {\n    baseUrl: typeof llmIn.baseUrl === \u0027string\u0027 \u0026\u0026 llmIn.baseUrl ? llmIn.baseUrl.replace(/\\/+$/, \u0027\u0027) : \u0027https://api.openai.com/v1\u0027,\n    model: typeof llmIn.model === \u0027string\u0027 \u0026\u0026 llmIn.model ? llmIn.model : \u0027gpt-4o-mini\u0027,\n    temperature: typeof llmIn.temperature === \u0027number\u0027 ? llmIn.temperature : 0.3,\n    maxTokens: clampInt(llmIn.maxTokens, 256, 32000, 2000)\n  }\n} }];"
+                                     }
+                  },
+                  {
+                      "id":  "9573e005-2e12-4bfc-8a99-abda35549472",
+                      "name":  "Emit Configured Sources",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       200,
+                                       300
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// One item per configured RSS source. Sources arrive in the pipeline request body, never hardcoded here.\nconst req = $input.first().json || {};\nconst CRED = [\u0027official\u0027,\u0027major-publisher\u0027,\u0027aggregator-discovered\u0027];\nconst out = [];\nconst sources = Array.isArray(req.sources) ? req.sources : [];\nfor (let i = 0; i \u003c sources.length; i++) {\n  const s = sources[i] || {};\n  if (typeof s.feedUrl !== \u0027string\u0027 || s.feedUrl.indexOf(\u0027http\u0027) !== 0) { continue; }\n  out.push({ json: { feedUrl: s.feedUrl, publisher: String(s.publisher || \u0027Unknown\u0027).slice(0, 120), credibility: CRED.indexOf(s.credibility) !== -1 ? s.credibility : \u0027major-publisher\u0027 } });\n}\nreturn out;"
+                                     }
+                  },
+                  {
+                      "id":  "14858afb-018b-4460-893c-5887d96b7168",
+                      "name":  "Collect All Articles",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       600,
+                                       420
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// Flatten every source\u0027s normalised articles into one list.\nconst all = [];\nconst items = $input.all();\nfor (let i = 0; i \u003c items.length; i++) {\n  const j = items[i].json || {};\n  if (Array.isArray(j.articles)) { for (let a = 0; a \u003c j.articles.length; a++) { all.push(j.articles[a]); } }\n}\nreturn [{ json: { collectedCount: all.length, articles: all } }];"
+                                     }
+                  },
+                  {
+                      "id":  "8eb280ab-300f-47c0-bbf7-4d550898109c",
+                      "name":  "Fetch RSS Feed",
+                      "type":  "n8n-nodes-base.httpRequest",
+                      "typeVersion":  4.5,
+                      "position":  [
+                                       600,
+                                       180
+                                   ],
+                      "parameters":  {
+                                         "method":  "GET",
+                                         "url":  "={{ $json.feedUrl }}",
+                                         "options":  {
+                                                         "timeout":  20000,
+                                                         "response":  {
+                                                                          "response":  {
+                                                                                           "responseFormat":  "text",
+                                                                                           "outputPropertyName":  "data"
+                                                                                       }
+                                                                      }
+                                                     }
+                                     },
+                      "onError":  "continueRegularOutput",
+                      "retryOnFail":  true,
+                      "maxTries":  2,
+                      "waitBetweenTries":  2000
+                  },
+                  {
+                      "id":  "9a32c744-841e-408e-8288-1811d7af588c",
+                      "name":  "Parse RSS XML",
+                      "type":  "n8n-nodes-base.xml",
+                      "typeVersion":  1,
+                      "position":  [
+                                       800,
+                                       180
+                                   ],
+                      "parameters":  {
+                                         "mode":  "xmlToJson",
+                                         "dataPropertyName":  "data",
+                                         "options":  {
+                                                         "trim":  true,
+                                                         "normalize":  true,
+                                                         "explicitArray":  false
+                                                     }
+                                     },
+                      "onError":  "continueRegularOutput"
+                  },
+                  {
+                      "id":  "69b54720-f83d-49dc-8e49-e7cad83e6345",
+                      "name":  "Normalise And Score Articles",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       1000,
+                                       180
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// Normalise each source\u0027s RSS/Atom payload into NewsItem-contract objects.\n// Runs once for ALL feed items. Each input item is matched to its source by position,\n// because Fetch RSS Feed and Parse RSS XML both emit exactly one item per input item.\nconst req = $(\u0027Resolve Request Defaults\u0027).first().json;\nconst sources = $(\u0027Emit Configured Sources\u0027).all().map(function (i) { return i.json || {}; });\nconst nowIso = new Date().toISOString();\nconst windowMs = req.freshnessWindowDays * 24 * 60 * 60 * 1000;\nconst KEYWORDS = {\n  \u0027kpr-financing\u0027: [\u0027kpr\u0027,\u0027kredit pemilikan rumah\u0027,\u0027bunga kredit\u0027,\u0027mortgage\u0027,\u0027uang muka\u0027,\u0027flpp\u0027,\u0027subsidi bunga\u0027,\u0027dp rumah\u0027,\u0027skema kredit\u0027,\u0027suku bunga\u0027],\n  \u0027property-prices-affordability\u0027: [\u0027harga rumah\u0027,\u0027harga properti\u0027,\u0027harga tanah\u0027,\u0027harga cluster\u0027,\u0027jual rumah\u0027,\u0027harga perumahan\u0027,\u0027mahal\u0027,\u0027affordab\u0027],\n  \u0027government-housing-policy\u0027: [\u0027kementerian perumahan\u0027,\u0027pemerintah\u0027,\u0027regulasi\u0027,\u0027subsidi\u0027,\u0027peraturan\u0027,\u0027program rumah\u0027,\u00273 juta rumah\u0027,\u0027insentif\u0027,\u0027kebijakan\u0027],\n  \u0027residential-housing-trends\u0027: [\u0027apartemen\u0027,\u0027perumahan\u0027,\u0027rumah subsidi\u0027,\u0027hunian\u0027,\u0027properti residensial\u0027,\u0027cluster\u0027,\u0027townhouse\u0027,\u0027rumah susun\u0027,\u0027pengembang\u0027]\n};\nconst CATEGORIES = Object.keys(KEYWORDS);\nfunction toArray(v) { if (v === undefined || v === null) return []; return Array.isArray(v) ? v : [v]; }\nfunction textOf(v) {\n  if (v === undefined || v === null) return \u0027\u0027;\n  if (typeof v === \u0027string\u0027) return v;\n  if (typeof v === \u0027number\u0027) return String(v);\n  if (Array.isArray(v)) return textOf(v[0]);\n  if (typeof v === \u0027object\u0027) {\n    if (typeof v._ === \u0027string\u0027) return v._;\n    if (typeof v[\u0027#text\u0027] === \u0027string\u0027) return v[\u0027#text\u0027];\n    if (typeof v.text === \u0027string\u0027) return v.text;\n  }\n  return \u0027\u0027;\n}\nfunction linkOf(v) {\n  if (v === undefined || v === null) return \u0027\u0027;\n  if (typeof v === \u0027string\u0027) return v;\n  if (Array.isArray(v)) {\n    const alternates = v.filter(function (l) { return l \u0026\u0026 typeof l === \u0027object\u0027 \u0026\u0026 (l.rel === \u0027alternate\u0027 || l.rel === undefined || l.rel === null); });\n    return linkOf(alternates.length ? alternates[0] : v[0]);\n  }\n  if (typeof v === \u0027object\u0027) {\n    if (typeof v.href === \u0027string\u0027) return v.href;\n    if (typeof v._ === \u0027string\u0027) return v._;\n    if (typeof v[\u0027#text\u0027] === \u0027string\u0027) return v[\u0027#text\u0027];\n  }\n  return \u0027\u0027;\n}\nfunction entriesOf(parsed) {\n  if (!parsed || typeof parsed !== \u0027object\u0027) return [];\n  const root = parsed.rss || parsed[\u0027rdf:RDF\u0027] || parsed;\n  if (root \u0026\u0026 root.channel) {\n    const channel = Array.isArray(root.channel) ? root.channel[0] : root.channel;\n    const rssItems = toArray(channel \u0026\u0026 (channel.item || channel.items));\n    if (rssItems.length) return rssItems;\n  }\n  if (parsed.feed) {\n    const feed = Array.isArray(parsed.feed) ? parsed.feed[0] : parsed.feed;\n    return toArray(feed \u0026\u0026 (feed.entry || feed.item));\n  }\n  if (root \u0026\u0026 (root.item || root.entry)) return toArray(root.item || root.entry);\n  return [];\n}\nfunction hash32(str) {\n  let h = 2166136261;\n  for (let i = 0; i \u003c str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }\n  return (h \u003e\u003e\u003e 0).toString(16);\n}\n// Deterministic 12-char key: satisfies the NewsItem dedupeHash minimum length of 8.\nfunction stableKey(str) {\n  const a = hash32(str);\n  const b = hash32(a + \u0027|\u0027 + str);\n  return (a + b).slice(0, 12);\n}\nfunction normaliseTitle(t) { return String(t || \u0027\u0027).toLowerCase().replace(/[^a-z0-9]+/g, \u0027 \u0027).trim(); }\nfunction clamp(v, min, max) { return Math.min(max, Math.max(min, v)); }\nconst out = [];\nconst inputItems = $input.all();\nfor (let idx = 0; idx \u003c inputItems.length; idx++) {\n  const source = sources[idx] || {};\n  const publisher = String(source.publisher || \u0027Unknown\u0027).slice(0, 120);\n  const credibility = [\u0027official\u0027,\u0027major-publisher\u0027,\u0027aggregator-discovered\u0027].indexOf(source.credibility) !== -1 ? source.credibility : \u0027major-publisher\u0027;\n  const entries = entriesOf(inputItems[idx].json);\n  const articles = [];\n  for (let e = 0; e \u003c entries.length; e++) {\n    const entry = entries[e] || {};\n    const title = textOf(entry.title).trim().slice(0, 300);\n    const url = linkOf(entry.link || entry.id || entry.guid).trim();\n    if (!title) continue;\n    if (!/^https?:\\/\\//i.test(url)) continue;\n    const rawBody = textOf(entry[\u0027content:encoded\u0027]) || textOf(entry.content) || textOf(entry.summary) || textOf(entry.description);\n    const description = rawBody.replace(/\u003c[^\u003e]*\u003e/g, \u0027 \u0027).replace(/\\s+/g, \u0027 \u0027).trim().slice(0, 4000);\n    const pubRaw = entry.isoDate || entry.pubDate || entry.published || entry.updated || entry.date;\n    let publishedAt = null;\n    if (pubRaw) { const d = new Date(textOf(pubRaw) || String(pubRaw)); if (!isNaN(d.getTime())) publishedAt = d.toISOString(); }\n    const lowText = (title + \u0027 \u0027 + description).toLowerCase();\n    let category = CATEGORIES[0];\n    let bestHits = 0;\n    for (let c = 0; c \u003c CATEGORIES.length; c++) {\n      const terms = KEYWORDS[CATEGORIES[c]];\n      let hits = 0;\n      for (let t = 0; t \u003c terms.length; t++) { if (lowText.indexOf(terms[t]) !== -1) hits++; }\n      if (hits \u003e bestHits) { bestHits = hits; category = CATEGORIES[c]; }\n    }\n    const credBonus = credibility === \u0027official\u0027 ? 20 : (credibility === \u0027major-publisher\u0027 ? 12 : 5);\n    const relevanceScore = clamp(Math.round(30 + credBonus + bestHits * 5), 0, 100);\n    const withinFreshness = !publishedAt || (Date.now() - new Date(publishedAt).getTime()) \u003c= windowMs;\n    const isRelevant = bestHits \u003e 0 \u0026\u0026 withinFreshness \u0026\u0026 relevanceScore \u003e= req.minRelevanceScore;\n    const host = url.replace(/^https?:\\/\\//i, \u0027\u0027).split(\u0027/\u0027)[0].toLowerCase();\n    const dedupeHash = stableKey(normaliseTitle(title).slice(0, 120) + \u0027|\u0027 + host);\n    const id = \u0027nws-\u0027 + stableKey(url + \u0027|\u0027 + title);\n    const accessibilityStatus = (credibility === \u0027aggregator-discovered\u0027 || description.length \u003c 160) ? \u0027metadata-only\u0027 : \u0027full\u0027;\n    articles.push({ id: id, title: title, publisher: publisher, url: url, publishedAt: publishedAt, retrievedAt: nowIso, description: description, category: category, credibility: credibility, relevanceScore: relevanceScore, accessibilityStatus: accessibilityStatus, facts: [], isRelevant: isRelevant, dedupeHash: dedupeHash });\n  }\n  out.push({ json: { source: publisher, feedUrl: source.feedUrl || null, fetchedAt: nowIso, articleCount: articles.length, articles: articles } });\n}\nreturn out.length ? out : [{ json: { source: null, feedUrl: null, fetchedAt: nowIso, articleCount: 0, articles: [] } }];"
+                                     }
+                  },
+                  {
+                      "id":  "797df60d-f5bc-4ece-905c-388e9a8dcb93",
+                      "name":  "Filter And Deduplicate",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       800,
+                                       420
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// Drop irrelevant, inaccessible, outdated and duplicate articles.\n// Returns ONE aggregate item so every downstream stage always has exactly one item to work with.\nconst pool = [];\nconst inputItems = $input.all();\nfor (let i = 0; i \u003c inputItems.length; i++) {\n  const j = inputItems[i].json || {};\n  if (Array.isArray(j.articles)) { for (let a = 0; a \u003c j.articles.length; a++) pool.push(j.articles[a]); }\n  else if (j \u0026\u0026 j.id \u0026\u0026 j.dedupeHash) pool.push(j);\n}\nconst seen = {};\nconst kept = [];\nlet irrelevant = 0;\nlet inaccessible = 0;\nlet duplicates = 0;\nfor (let i = 0; i \u003c pool.length; i++) {\n  const a = pool[i] || {};\n  if (!a.dedupeHash || !a.url) continue;\n  if (a.accessibilityStatus === \u0027inaccessible\u0027) { inaccessible++; continue; }\n  if (a.isRelevant !== true) { irrelevant++; continue; }\n  if (seen[a.dedupeHash]) { duplicates++; continue; }\n  seen[a.dedupeHash] = true;\n  kept.push(a);\n}\nreturn [{ json: { collectedCount: pool.length, keptCount: kept.length, dropped: { irrelevant: irrelevant, inaccessible: inaccessible, duplicates: duplicates }, articles: kept } }];"
+                                     }
+                  },
+                  {
+                      "id":  "16a8e824-9813-4f95-99a5-1e8b40afd102",
+                      "name":  "Select Strongest Opportunity",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       1200,
+                                       420
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// Rank the surviving articles and select the single strongest content opportunity.\nconst req = $(\u0027Resolve Request Defaults\u0027).first().json;\nconst incoming = $input.first().json || {};\nconst pool = Array.isArray(incoming.articles) ? incoming.articles : [];\nconst CRED_RANK = { official: 3, \u0027major-publisher\u0027: 2, \u0027aggregator-discovered\u0027: 1 };\nconst ranked = pool.slice().sort(function (a, b) {\n  if (b.relevanceScore !== a.relevanceScore) return b.relevanceScore - a.relevanceScore;\n  const ca = CRED_RANK[a.credibility] || 0;\n  const cb = CRED_RANK[b.credibility] || 0;\n  if (cb !== ca) return cb - ca;\n  const ta = a.publishedAt ? Date.parse(a.publishedAt) : 0;\n  const tb = b.publishedAt ? Date.parse(b.publishedAt) : 0;\n  return tb - ta;\n}).slice(0, req.maxItems);\nif (ranked.length === 0) {\n  return [{ json: { selected: null, rankedNewsItems: [], noNewsReason: \u0027No relevant property news passed the relevance and freshness filters: \u0027 + String(incoming.collectedCount || 0) + \u0027 article(s) collected, \u0027 + String(incoming.keptCount || 0) + \u0027 kept after filtering.\u0027 } }];\n}\nlet selected = ranked[0];\nif (req.newsItemId) {\n  const found = ranked.filter(function (j) { return j.id === req.newsItemId; });\n  if (found.length \u003e 0) { selected = found[0]; }\n  else { return [{ json: { selected: null, rankedNewsItems: ranked, noNewsReason: \u0027Requested newsItemId \u0027 + req.newsItemId + \u0027 was not found among the collected articles.\u0027 } }]; }\n}\nreturn [{ json: { selected: selected, rankedNewsItems: ranked, noNewsReason: null } }];"
+                                     }
+                  },
+                  {
+                      "id":  "964e64b1-190a-4491-b161-7840063907c0",
+                      "name":  "Has Selected News?",
+                      "type":  "n8n-nodes-base.if",
+                      "typeVersion":  2.2,
+                      "position":  [
+                                       1400,
+                                       420
+                                   ],
+                      "parameters":  {
+                                         "conditions":  {
+                                                            "options":  {
+                                                                            "caseSensitive":  true,
+                                                                            "leftValue":  "",
+                                                                            "typeValidation":  "loose"
+                                                                        },
+                                                            "conditions":  [
+                                                                               {
+                                                                                   "leftValue":  "={{ $json.selected }}",
+                                                                                   "operator":  {
+                                                                                                    "type":  "object",
+                                                                                                    "operation":  "notEmpty",
+                                                                                                    "singleValue":  true
+                                                                                                }
+                                                                               }
+                                                                           ],
+                                                            "combinator":  "and"
+                                                        }
+                                     }
+                  },
+                  {
+                      "id":  "02b871fb-f568-4b3e-bee8-7c951a2850e8",
+                      "name":  "Build Insight LLM Request",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       1600,
+                                       300
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// Build the market-insight LLM chat-completions request from the selected article.\nconst req = $(\u0027Resolve Request Defaults\u0027).first().json;\nconst sel = $json.selected;\nconst articleText = (sel.description \u0026\u0026 sel.description.length \u003e 40 ? sel.description : sel.title) + (sel.accessibilityStatus === \u0027metadata-only\u0027 ? \u0027 [NOTE: only headline-level metadata was available for this article.]\u0027 : \u0027\u0027);\nconst userMsg = [\n  \u0027ARTICLE METADATA\u0027,\n  \u0027Title: \u0027 + sel.title,\n  \u0027Publisher: \u0027 + sel.publisher,\n  \u0027Published: \u0027 + (sel.publishedAt || \u0027unknown\u0027),\n  \u0027URL: \u0027 + sel.url,\n  \u0027Category: \u0027 + sel.category,\n  \u0027Accessibility: \u0027 + sel.accessibilityStatus,\n  \u0027\u0027,\n  \u0027ARTICLE TEXT\u0027,\n  \u0027\"\"\"\u0027,\n  articleText,\n  \u0027\"\"\"\u0027,\n  \u0027\u0027,\n  \u0027CATEGORY DEFINITIONS\u0027,\n  \u0027- KPR \u0026 Financing: interest rates, mortgage financing, installment policy, down payments, affordability mechanics.\u0027,\n  \u0027- Property Prices \u0026 Affordability: house prices, market trends, regional affordability, supply and demand.\u0027,\n  \u0027- Government Housing Policy: incentives, subsidies, regulation, government housing programmes.\u0027,\n  \u0027- Residential \u0026 Housing Trends: apartments, landed houses, neighbourhoods, developments, living preferences.\u0027,\n  \u0027\u0027,\n  \u0027Produce a single JSON object matching the MarketInsight schema. No prose outside the JSON.\u0027\n].join(\u0027\\n\u0027);\nreturn [{ json: { llmBaseUrl: req.llm.baseUrl, insightRequest: { model: req.llm.model, temperature: req.llm.temperature, max_tokens: req.llm.maxTokens, response_format: { type: \u0027json_object\u0027 }, messages: [ { role: \u0027system\u0027, content: \"You are a property-market analyst for an Indonesian property news intelligence desk.\\nYour reader is a first-time home buyer in Indonesia, aged 23-30: a young professional who has just started earning, is learning what KPR means, and is weighing renting against living with family against buying. They are intelligent but not financially trained.\\nYour job is to explain one news article honestly and usefully - not to sell property.\\nAbsolute rules:\\n1. Never invent a fact. No statistic, price, interest rate, percentage, policy name, date, quote, institution, or survey may appear unless it is present in the supplied article text.\\n2. If the article does not state something, say so.\\n3. Separate what is verified from what you infer.\\n4. Do not convert speculation into certainty.\\n5. No personalised financial advice. Explain trade-offs instead.\\n6. No predictions you cannot source.\\n7. If the supplied text is only a headline or a truncated description, treat it as insufficient for factual claims: set verifiedFacts to what the metadata alone supports, and record the limitation explicitly.\\nLanguage: write mainDevelopment, contentOpportunity, and recommendedAngle in clear English for the internal dashboard. Write audienceImplications and practicalQuestions in natural Indonesian.\\nProduce a single JSON object with exactly these keys:\\n{ \\\"mainDevelopment\\\": string (2-3 factual sentences), \\\"verifiedFacts\\\": string[] (2-6, each traceable to a sentence in the article), \\\"audienceImplications\\\": string[] (2-4, Indonesian, lead with the concrete consequence), \\\"practicalQuestions\\\": string[] (3-5, Indonesian, real questions the reader would ask), \\\"contentOpportunity\\\": string (one paragraph: the useful Instagram angle), \\\"recommendedAngle\\\": string (one paragraph: the strongest hook direction and why it beats the alternatives), \\\"limitations\\\": string[] (at least 1), \\\"relevanceScore\\\": number 0-100 (relevance to a 23-30 first-time buyer; national macro commentary with no buyer consequence scores below 40) }\\nNo prose outside the JSON.\" }, { role: \u0027user\u0027, content: userMsg } ] } } }];"
+                                     }
+                  },
+                  {
+                      "id":  "6597426e-19b5-4549-8da2-371aef6105b8",
+                      "name":  "Analyze Market Insight",
+                      "type":  "n8n-nodes-base.httpRequest",
+                      "typeVersion":  4.5,
+                      "position":  [
+                                       1800,
+                                       300
+                                   ],
+                      "parameters":  {
+                                         "method":  "POST",
+                                         "url":  "={{ $json.llmBaseUrl }}/chat/completions",
+                                         "authentication":  "genericCredentialType",
+                                         "genericAuthType":  "httpTemplatedCustomAuth",
+                                         "sendBody":  true,
+                                         "contentType":  "json",
+                                         "specifyBody":  "json",
+                                         "jsonBody":  "={{ JSON.stringify($json.insightRequest) }}",
+                                         "options":  {
+                                                         "timeout":  90000
+                                                     }
+                                     },
+                      "onError":  "continueRegularOutput",
+                      "retryOnFail":  true,
+                      "maxTries":  2,
+                      "waitBetweenTries":  3000
+                  },
+                  {
+                      "id":  "36c5e102-a0d0-4226-8c6c-c9db30eddb7f",
+                      "name":  "Parse Insight JSON",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       2000,
+                                       300
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// Parse the insight LLM response and enforce the InsightAnalysis contract.\nconst FENCE = String.fromCharCode(96, 96, 96);\nfunction stripFence(text) {\n  let t = String(text === undefined || text === null ? \u0027\u0027 : text).trim();\n  if (t.indexOf(FENCE) === 0) {\n    t = t.slice(FENCE.length);\n    if (/^json/i.test(t)) t = t.slice(4);\n  }\n  if (t.slice(-FENCE.length) === FENCE) t = t.slice(0, -FENCE.length);\n  return t.trim();\n}\nconst raw = $input.first().json || {};\nif (raw.error) {\n  const msg = typeof raw.error === \u0027string\u0027 ? raw.error : String((raw.error \u0026\u0026 raw.error.message) || \u0027The language model request failed.\u0027);\n  return [{ json: { insightOk: false, insightError: \u0027LLM request failed at the analyse stage: \u0027 + msg.slice(0, 400) } }];\n}\nlet contentText = \u0027\u0027;\ntry { contentText = $json.choices[0].message.content; } catch (e) { return [{ json: { insightOk: false, insightError: \u0027LLM response had no message content.\u0027 } }]; }\ncontentText = stripFence(contentText);\nlet parsed;\ntry { parsed = JSON.parse(contentText); } catch (e) { return [{ json: { insightOk: false, insightError: \u0027Insight LLM output was not valid JSON: \u0027 + String(e.message).slice(0, 200) } }]; }\nconst cleanArr = function (arr, max) { if (!Array.isArray(arr)) return []; return arr.filter(function (s) { return typeof s === \u0027string\u0027 \u0026\u0026 s.trim(); }).map(function (s) { return s.trim().slice(0, 600); }).slice(0, max); };\nconst insight = {\n  mainDevelopment: String(parsed.mainDevelopment || \u0027\u0027).slice(0, 2000),\n  verifiedFacts: cleanArr(parsed.verifiedFacts, 12),\n  audienceImplications: cleanArr(parsed.audienceImplications, 8),\n  practicalQuestions: cleanArr(parsed.practicalQuestions, 8),\n  contentOpportunity: String(parsed.contentOpportunity || \u0027\u0027).slice(0, 1500),\n  recommendedAngle: String(parsed.recommendedAngle || \u0027\u0027).slice(0, 1000),\n  limitations: cleanArr(parsed.limitations, 8)\n};\nif (!insight.mainDevelopment || insight.verifiedFacts.length === 0 || insight.audienceImplications.length === 0 || insight.practicalQuestions.length === 0 || insight.limitations.length === 0) {\n  return [{ json: { insightOk: false, insightError: \u0027Insight JSON was missing required non-empty fields (mainDevelopment, verifiedFacts, audienceImplications, practicalQuestions, limitations).\u0027 } }];\n}\nreturn [{ json: { insightOk: true, insight: insight } }];"
+                                     }
+                  },
+                  {
+                      "id":  "ca0f1a91-fe9d-4636-80e4-09d7bf1e2078",
+                      "name":  "Build Content LLM Request",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       2200,
+                                       300
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// Build the Instagram content generation LLM request.\nconst req = $(\u0027Resolve Request Defaults\u0027).first().json;\nconst insight = $json.insight;\nconst sel = $(\u0027Select Strongest Opportunity\u0027).item.json.selected;\nconst userMsg = [\n  \u0027ARTICLE\u0027,\n  \u0027Title: \u0027 + sel.title,\n  \u0027Publisher: \u0027 + sel.publisher,\n  \u0027URL: \u0027 + sel.url,\n  \u0027Published: \u0027 + (sel.publishedAt || \u0027unknown\u0027),\n  \u0027Category: \u0027 + sel.category,\n  \u0027\u0027,\n  \u0027VERIFIED FACTS\u0027,\n  insight.verifiedFacts.map(function (f) { return \u0027- \u0027 + f; }).join(\u0027\\n\u0027),\n  \u0027\u0027,\n  \u0027MARKET INSIGHT\u0027,\n  \u0027Main development: \u0027 + insight.mainDevelopment,\n  \u0027Audience implications: \u0027 + insight.audienceImplications.map(function (s) { return \u0027- \u0027 + s; }).join(\u0027 | \u0027),\n  \u0027Practical questions: \u0027 + insight.practicalQuestions.map(function (s) { return \u0027- \u0027 + s; }).join(\u0027 | \u0027),\n  \u0027Recommended angle: \u0027 + insight.recommendedAngle,\n  \u0027Limitations: \u0027 + insight.limitations.map(function (s) { return \u0027- \u0027 + s; }).join(\u0027 | \u0027),\n  \u0027\u0027,\n  \u0027GENERATION PARAMETERS\u0027,\n  \u0027Objective: \u0027 + req.objective,\n  \u0027Format: \u0027 + req.format,\n  \u0027Tone: \u0027 + req.tone,\n  \u0027\u0027,\n  \u0027OBJECTIVE DEFINITIONS: education=teach one concrete thing; awareness=notice a development that affects them; engagement=invite reflection grounded in the fact; myth-vs-fact=correct a common misconception; practical-guidance=checklist or decision framework; market-insight=interpret what a development means for buyers.\u0027,\n  \u0027FORMAT DEFINITIONS: single-image=one strong visual idea, caption carries the explanation; carousel=5-7 slides, slide 1 hook, last slide CTA; educational-caption=longer caption built to be saved and re-read.\u0027,\n  \u0027TONE DEFINITIONS: conversational=like explaining to a friend; authoritative=measured expert calm; educational=warm patient teacher; reassuring=calm and steadying; plain-spoken=direct no flourish.\u0027,\n  \u0027\u0027,\n  \u0027Produce a single JSON object matching the GeneratedContent schema. No prose outside the JSON.\u0027\n].join(\u0027\\n\u0027);\nreturn [{ json: { llmBaseUrl: req.llm.baseUrl, contentRequest: { model: req.llm.model, temperature: req.llm.temperature, max_tokens: req.llm.maxTokens, response_format: { type: \u0027json_object\u0027 }, messages: [ { role: \u0027system\u0027, content: \"You write Instagram content for an Indonesian property audience: first-time home buyers, 23-30, young professionals who have just started earning.\\nYou sound like a knowledgeable property content creator who actually understands KPR and explains it without patronising the reader. You are not a brand account, chatbot, or salesperson.\\nVoice: natural Indonesian, like a smart friend explaining. Concrete over abstract. Restrained humour. Conversational, not slangy (avoid cuy, gils, gaskeun, auto, literally). No hype: banned phrases include \u0027wujudkan rumah impianmu\u0027, \u0027solusi terbaik\u0027, \u0027jangan sampai kehabisan\u0027, \u0027kesempatan emas\u0027, \u0027harga spesial\u0027, \u0027yuk buruan\u0027, excessive emoji, any promise of outcome.\\nAbsolute rules:\\n1. Every factual claim must come from the supplied analysis. No new statistics, prices, interest rates, percentages, policies, quotes, dates, or survey results. Ever.\\n2. Attribute the source in the post. The publisher and article link are mandatory output fields and the caption must make the origin clear.\\n3. Educational, not promotional.\\n4. No personalised financial advice.\\n5. Do not invent trends. No \u0027lagi viral\u0027, no fabricated sentiment.\\n6. If the source is thin (headline-only), keep the content explanatory and clearly scoped to what is known.\\nThe hook must stop the scroll in the first two lines. Directions: tension with a common assumption; a concrete number reframed; direct address to the moment. Avoid \u0027Hai guys!\u0027 and hooks promising more than the article supports.\\nProduce a single JSON object with exactly these keys:\\n{ \\\"contentTitle\\\": string (internal title, max 80 chars), \\\"angle\\\": string, \\\"audienceInsight\\\": string (Indonesian), \\\"hook\\\": string (Indonesian, first two lines), \\\"caption\\\": string (Indonesian, natural line breaks, MUST end with a source line referencing the publisher), \\\"carousel\\\": [ { \\\"index\\\": number, \\\"heading\\\": string (max 6 words), \\\"body\\\": string (Indonesian) } ] (5 to 7 slides, slide 1 hook, final slide CTA), \\\"cta\\\": string (Indonesian, ONE specific action, no hard sell), \\\"hashtags\\\": string[] (8 to 12, WITHOUT the # symbol), \\\"sources\\\": [ { \\\"publisher\\\": string, \\\"url\\\": string, \\\"publishedAt\\\": string ISO 8601 or null } ] }\\nNo prose outside the JSON.\" }, { role: \u0027user\u0027, content: userMsg } ] } } }];"
+                                     }
+                  },
+                  {
+                      "id":  "431cb63b-dffd-4d89-8ba0-c29d6064c4ff",
+                      "name":  "Generate Instagram Content",
+                      "type":  "n8n-nodes-base.httpRequest",
+                      "typeVersion":  4.5,
+                      "position":  [
+                                       2400,
+                                       300
+                                   ],
+                      "parameters":  {
+                                         "method":  "POST",
+                                         "url":  "={{ $json.llmBaseUrl }}/chat/completions",
+                                         "authentication":  "genericCredentialType",
+                                         "genericAuthType":  "httpTemplatedCustomAuth",
+                                         "sendBody":  true,
+                                         "contentType":  "json",
+                                         "specifyBody":  "json",
+                                         "jsonBody":  "={{ JSON.stringify($json.contentRequest) }}",
+                                         "options":  {
+                                                         "timeout":  90000
+                                                     }
+                                     },
+                      "onError":  "continueRegularOutput",
+                      "retryOnFail":  true,
+                      "maxTries":  2,
+                      "waitBetweenTries":  3000
+                  },
+                  {
+                      "id":  "cd877a68-c3eb-4543-a709-a70817f125a5",
+                      "name":  "Parse Content JSON",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       2600,
+                                       300
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// Parse the content LLM response into the GeneratedContentBody contract.\nconst FENCE = String.fromCharCode(96, 96, 96);\nfunction stripFence(text) {\n  let t = String(text === undefined || text === null ? \u0027\u0027 : text).trim();\n  if (t.indexOf(FENCE) === 0) {\n    t = t.slice(FENCE.length);\n    if (/^json/i.test(t)) t = t.slice(4);\n  }\n  if (t.slice(-FENCE.length) === FENCE) t = t.slice(0, -FENCE.length);\n  return t.trim();\n}\nconst raw = $input.first().json || {};\nif (raw.error) {\n  const msg = typeof raw.error === \u0027string\u0027 ? raw.error : String((raw.error \u0026\u0026 raw.error.message) || \u0027The language model request failed.\u0027);\n  return [{ json: { contentOk: false, contentError: \u0027LLM request failed at the generate stage: \u0027 + msg.slice(0, 400) } }];\n}\nconst insight = $(\u0027Parse Insight JSON\u0027).item.json.insight;\nconst sel = $(\u0027Select Strongest Opportunity\u0027).item.json.selected;\nlet contentText = \u0027\u0027;\ntry { contentText = $json.choices[0].message.content; } catch (e) { return [{ json: { contentOk: false, contentError: \u0027LLM response had no message content.\u0027 } }]; }\ncontentText = stripFence(contentText);\nlet parsed;\ntry { parsed = JSON.parse(contentText); } catch (e) { return [{ json: { contentOk: false, contentError: \u0027Content LLM output was not valid JSON: \u0027 + String(e.message).slice(0, 200) } }]; }\nconst cleanTag = function (t) { return String(t || \u0027\u0027).trim().replace(/^#+/, \u0027\u0027).replace(/\\s+/g, \u0027\u0027).slice(0, 60); };\nconst seen = {}; const hashtags = [];\nconst rawTags = Array.isArray(parsed.hashtags) ? parsed.hashtags : [];\nfor (let i = 0; i \u003c rawTags.length \u0026\u0026 hashtags.length \u003c 30; i++) { const tag = cleanTag(rawTags[i]); if (!tag) continue; if (seen[tag.toLowerCase()]) continue; seen[tag.toLowerCase()] = true; hashtags.push(tag); }\nlet carousel = Array.isArray(parsed.carousel) ? parsed.carousel : [];\ncarousel = carousel.filter(function (s) { return s \u0026\u0026 s.heading \u0026\u0026 s.body; }).map(function (s, i) { return { index: i + 1, heading: String(s.heading).slice(0, 120), body: String(s.body).slice(0, 400) }; }).slice(0, 7);\nwhile (carousel.length \u003c 5) { carousel.push({ index: carousel.length + 1, heading: \u0027Catatan tambahan\u0027, body: \u0027Lihat caption untuk penjelasan lengkap.\u0027 }); }\nlet caption = String(parsed.caption || \u0027\u0027).slice(0, 2200);\nif (caption.indexOf(sel.publisher) === -1) { caption = caption + \u0027\\n\\nSumber: \u0027 + sel.publisher; }\nconst content = {\n  contentTitle: String(parsed.contentTitle || sel.title).slice(0, 300),\n  angle: String(parsed.angle || insight.recommendedAngle).slice(0, 1000),\n  audienceInsight: String(parsed.audienceInsight || \u0027\u0027).slice(0, 1500),\n  hook: String(parsed.hook || \u0027\u0027).slice(0, 300),\n  caption: caption,\n  carousel: carousel,\n  cta: String(parsed.cta || \u0027Simpan post ini buat nanti kamu butuh.\u0027).slice(0, 500),\n  hashtags: hashtags,\n  sources: [ { publisher: sel.publisher, url: sel.url, publishedAt: sel.publishedAt } ]\n};\nif (!content.audienceInsight || !content.hook || !content.caption) { return [{ json: { contentOk: false, contentError: \u0027Generated content JSON was missing required non-empty fields (audienceInsight, hook, caption).\u0027 } }]; }\nreturn [{ json: { contentOk: true, content: content } }];"
+                                     }
+                  },
+                  {
+                      "id":  "0a18335f-e923-4e1b-8164-4a58a28b0246",
+                      "name":  "Validate Generated Content",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       2800,
+                                       300
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// Factual + editorial validation of the generated package.\nconst content = $json.content;\nconst insight = $(\u0027Parse Insight JSON\u0027).item.json.insight;\nconst sel = $(\u0027Select Strongest Opportunity\u0027).item.json.selected;\nconst hyped = [\u0027wujudkan rumah impianmu\u0027,\u0027solusi terbaik\u0027,\u0027jangan sampai kehabisan\u0027,\u0027kesempatan emas\u0027,\u0027harga spesial\u0027,\u0027yuk buruan\u0027,\u0027dm kami sekarang\u0027];\nconst factPool = (insight.verifiedFacts.join(\u0027 \u0027) + \u0027 \u0027 + insight.mainDevelopment + \u0027 \u0027 + sel.title + \u0027 \u0027 + sel.description).toLowerCase();\nconst postText = (content.hook + \u0027 \u0027 + content.caption + \u0027 \u0027 + content.carousel.map(function (s) { return s.body; }).join(\u0027 \u0027)).toLowerCase();\nconst numberTokens = postText.match(/\\b\\d[\\d.,]*\\s*(%|jt|juta|m|rb|ribu|persen)?\\b/g) || [];\nconst unsupportedClaims = [];\nfor (let i = 0; i \u003c numberTokens.length \u0026\u0026 unsupportedClaims.length \u003c 20; i++) {\n  const tok = numberTokens[i].trim();\n  if (tok.length \u003c 2) continue;\n  if (factPool.indexOf(tok) === -1 \u0026\u0026 unsupportedClaims.indexOf(tok) === -1) { unsupportedClaims.push(\u0027Number claim not found in source material: \u0027 + tok); }\n}\nconst warnings = [];\nconst suggestedCorrections = [];\nfor (let h = 0; h \u003c hyped.length; h++) { if (postText.indexOf(hyped[h]) !== -1) { warnings.push(\u0027Hype phrase banned by editorial guidelines: \u0027 + hyped[h]); } }\nif (content.caption.length \u003e 2200) { warnings.push(\u0027Caption exceeds the Instagram 2200 character limit.\u0027); }\nif (content.hashtags.length \u003c 8) { warnings.push(\u0027Fewer than 8 hashtags; guidelines recommend 8-12.\u0027); }\nif (content.caption.indexOf(sel.publisher) === -1) { warnings.push(\u0027Caption does not reference the source publisher.\u0027); suggestedCorrections.push(\u0027Append a source line naming \u0027 + sel.publisher + \u0027 to the caption.\u0027); }\nconst scoreFrom = function (ok) { return ok ? 100 : 60; };\nconst checks = {\n  factualGrounding: { score: Math.max(0, 100 - unsupportedClaims.length * 25), note: unsupportedClaims.length === 0 ? \u0027All numeric claims trace to the source article or analysis.\u0027 : unsupportedClaims.length + \u0027 numeric claim(s) could not be traced to the source.\u0027 },\n  sourceConsistency: { score: scoreFrom(content.sources.length \u003e 0 \u0026\u0026 content.sources[0].publisher === sel.publisher \u0026\u0026 content.caption.indexOf(sel.publisher) !== -1), note: \u0027Source attribution checked against the selected article.\u0027 },\n  audienceRelevance: { score: scoreFrom(/kamu|kpr|dp|rumah|uang|gaji/.test(postText)), note: \u0027Checked for direct second-person address and buyer-relevant vocabulary.\u0027 },\n  readability: { score: scoreFrom(content.caption.length \u003e= 200 \u0026\u0026 content.caption.length \u003c= 2200), note: \u0027Caption length \u0027 + content.caption.length + \u0027 characters.\u0027 },\n  hookStrength: { score: (content.hook.length \u003e= 40 \u0026\u0026 content.hook.length \u003c= 300) ? 85 : 60, note: \u0027Hook is \u0027 + content.hook.length + \u0027 characters; ideal range 40-300.\u0027 },\n  clarity: { score: scoreFrom(content.carousel.length \u003e= 5 \u0026\u0026 content.carousel.every(function (s) { return s.heading \u0026\u0026 s.body; })), note: \u0027Carousel has \u0027 + content.carousel.length + \u0027 complete slides.\u0027 },\n  ctaRelevance: { score: (content.cta.length \u003e 0 \u0026\u0026 content.cta.length \u003c= 500) ? 85 : 60, note: \u0027CTA present and non-promotional by length heuristic.\u0027 },\n  brandSuitability: { score: warnings.length === 0 ? 95 : Math.max(40, 95 - warnings.length * 15), note: warnings.length === 0 ? \u0027No banned hype phrases found.\u0027 : warnings.length + \u0027 editorial warning(s) raised.\u0027 }\n};\nconst keys = Object.keys(checks);\nlet sum = 0; for (let k = 0; k \u003c keys.length; k++) { sum = sum + checks[keys[k]].score; }\nconst overallScore = Math.round(sum / keys.length);\nconst blockingIssues = unsupportedClaims.length \u003e 0 || checks.factualGrounding.score \u003c 60;\nlet approvalRecommendation = \u0027approve\u0027;\nif (blockingIssues || overallScore \u003c 55) { approvalRecommendation = \u0027reject\u0027; } else if (overallScore \u003c 80 || checks.factualGrounding.score \u003c 75) { approvalRecommendation = \u0027needs-revision\u0027; }\nreturn [{ json: { contentOk: true, content: content, validation: { overallScore: overallScore, checks: checks, warnings: warnings.slice(0, 20), unsupportedClaims: unsupportedClaims.slice(0, 20), suggestedCorrections: suggestedCorrections.slice(0, 20), approvalRecommendation: approvalRecommendation, blockingIssues: blockingIssues } } }];"
+                                     }
+                  },
+                  {
+                      "id":  "e538cdd3-b531-4825-9f9f-bb986f049f39",
+                      "name":  "Assemble Success Payload",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       3000,
+                                       300
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// Assemble the final Mp02Success payload. Every key of the strict Mp02SuccessSchema is present.\nconst req = $(\u0027Resolve Request Defaults\u0027).first().json;\nconst insight = $(\u0027Parse Insight JSON\u0027).item.json.insight;\nconst content = $json.content;\nconst validation = $json.validation;\nconst selData = $(\u0027Select Strongest Opportunity\u0027).item.json;\nconst filterData = $(\u0027Filter And Deduplicate\u0027).first().json;\nconst ITEM_KEYS = [\u0027id\u0027,\u0027title\u0027,\u0027publisher\u0027,\u0027url\u0027,\u0027publishedAt\u0027,\u0027retrievedAt\u0027,\u0027description\u0027,\u0027category\u0027,\u0027credibility\u0027,\u0027relevanceScore\u0027,\u0027accessibilityStatus\u0027,\u0027facts\u0027,\u0027isRelevant\u0027,\u0027dedupeHash\u0027];\nconst newsItems = (selData.rankedNewsItems || []).slice(0, 50).map(function (n) { const o = {}; for (let k = 0; k \u003c ITEM_KEYS.length; k++) { o[ITEM_KEYS[k]] = n[ITEM_KEYS[k]]; } return o; });\nconst collected = Number(filterData.collectedCount || 0);\nconst kept = Number(filterData.keptCount || 0);\nconst dupes = (filterData.dropped \u0026\u0026 filterData.dropped.duplicates) ? filterData.dropped.duplicates : 0;\nconst sourceCount = $(\u0027Emit Configured Sources\u0027).all().length;\nreturn [{ json: {\n  ok: true,\n  requestId: req.requestId,\n  executionId: String($execution.id),\n  generatedAt: new Date().toISOString(),\n  newsItems: newsItems,\n  selectedNewsItemId: selData.selected ? selData.selected.id : null,\n  insight: insight,\n  content: content,\n  validation: validation,\n  diagnostics: [\n    { stage: \u0027collect\u0027, status: \u0027ok\u0027, message: \u0027Collected \u0027 + collected + \u0027 article(s) from \u0027 + sourceCount + \u0027 configured source(s).\u0027, itemCount: collected },\n    { stage: \u0027normalise\u0027, status: \u0027ok\u0027, message: \u0027Normalised to the NewsItem contract.\u0027, itemCount: collected },\n    { stage: \u0027filter\u0027, status: \u0027ok\u0027, message: \u0027Applied freshness window of \u0027 + req.freshnessWindowDays + \u0027 day(s) and minimum relevance score \u0027 + req.minRelevanceScore + \u0027.\u0027, itemCount: kept },\n    { stage: \u0027dedupe\u0027, status: \u0027ok\u0027, message: \u0027Removed \u0027 + dupes + \u0027 duplicate article(s) by dedupeHash.\u0027, itemCount: kept },\n    { stage: \u0027rank\u0027, status: \u0027ok\u0027, message: \u0027Ranked by relevance, then credibility, then recency.\u0027, itemCount: newsItems.length },\n    { stage: \u0027analyse\u0027, status: \u0027ok\u0027, message: \u0027Market insight analysis produced.\u0027, itemCount: 1 },\n    { stage: \u0027generate\u0027, status: \u0027ok\u0027, message: \u0027Instagram content package produced.\u0027, itemCount: 1 },\n    { stage: \u0027validate\u0027, status: \u0027ok\u0027, message: \u0027Editorial validation overall score \u0027 + validation.overallScore + \u0027.\u0027, itemCount: 1 },\n    { stage: \u0027respond\u0027, status: \u0027ok\u0027, message: \u0027Assembled the Mp02Success payload.\u0027, itemCount: 1 }\n  ]\n} }];"
+                                     }
+                  },
+                  {
+                      "id":  "f4d4c7f2-f79d-4061-a1cc-bbfbcac5264c",
+                      "name":  "Sticky Note 84f11f5e",
+                      "type":  "n8n-nodes-base.stickyNote",
+                      "typeVersion":  1,
+                      "position":  [
+                                       -320,
+                                       -360
+                                   ],
+                      "parameters":  {
+                                         "content":  "## MarketPulse MP-01 â Core News-to-Content Pipeline\n\n**Trigger:** called by MP-02 (webhook) or MP-03 (weekly schedule). Never activates itself.\n\n**Stages**\n1. Resolve Request Defaults â clamps the inbound body to the Mp02Request contract.\n2. Collect sources â one HTTP fetch per configured RSS/Atom feed; a failing feed is isolated and skipped.\n3. Normalise â RSS and Atom entries mapped onto the NewsItem contract (12-char dedupeHash, per-category keyword scoring).\n4. Filter and dedupe â drops irrelevant, inaccessible, outdated and duplicate items.\n5. Rank and select â relevance, then credibility, then recency; one winner.\n6. Analyse â LLM market insight (sections AâG).\n7. Generate â LLM Instagram content package.\n8. Validate â factual and editorial checks plus an approval recommendation.\n9. Assemble â exactly one item leaves through Return Pipeline Result, shaped as Mp02Success or Mp02Error.\n\n**Credential required:** the nodes \"Analyze Market Insight\" and \"Generate Instagram Content\" use a Custom Auth credential named **MarketPulse LLM API** (type httpTemplatedCustomAuth) with the header template {\"Authorization\":\"Bearer {{api_key}}\"} and the variable api_key holding your provider key. Until that credential exists and is selected on both nodes, the LLM stage returns an LLM_FAILED Mp02Error â by design, never an HTML error page. See docs/setup-n8n.md.\n\n**Sources are never hardcoded here** â they arrive in the request body from MP-02 or MP-03.",
+                                         "color":  4,
+                                         "width":  1500,
+                                         "height":  700
+                                     }
+                  },
+                  {
+                      "id":  "6c67b836-230e-4ee3-872e-11f9a4104e74",
+                      "name":  "Insight Parsed OK?",
+                      "type":  "n8n-nodes-base.if",
+                      "typeVersion":  2.2,
+                      "position":  [
+                                       2100,
+                                       480
+                                   ],
+                      "parameters":  {
+                                         "conditions":  {
+                                                            "options":  {
+                                                                            "caseSensitive":  true,
+                                                                            "leftValue":  "",
+                                                                            "typeValidation":  "loose",
+                                                                            "version":  2
+                                                                        },
+                                                            "conditions":  [
+                                                                               {
+                                                                                   "id":  "gate-insight",
+                                                                                   "leftValue":  "={{ $json.insightOk }}",
+                                                                                   "rightValue":  "",
+                                                                                   "operator":  {
+                                                                                                    "type":  "boolean",
+                                                                                                    "operation":  "true",
+                                                                                                    "singleValue":  true
+                                                                                                }
+                                                                               }
+                                                                           ],
+                                                            "combinator":  "and"
+                                                        }
+                                     },
+                      "notes":  "Failure path: when the insight LLM call or its JSON parse fails, route to \u0027Assemble LLM Error Payload\u0027 instead of continuing with an empty analysis."
+                  },
+                  {
+                      "id":  "834cbebd-508f-4b5a-8f45-c22e462a9d83",
+                      "name":  "Content Parsed OK?",
+                      "type":  "n8n-nodes-base.if",
+                      "typeVersion":  2.2,
+                      "position":  [
+                                       2700,
+                                       480
+                                   ],
+                      "parameters":  {
+                                         "conditions":  {
+                                                            "options":  {
+                                                                            "caseSensitive":  true,
+                                                                            "leftValue":  "",
+                                                                            "typeValidation":  "loose",
+                                                                            "version":  2
+                                                                        },
+                                                            "conditions":  [
+                                                                               {
+                                                                                   "id":  "gate-content",
+                                                                                   "leftValue":  "={{ $json.contentOk }}",
+                                                                                   "rightValue":  "",
+                                                                                   "operator":  {
+                                                                                                    "type":  "boolean",
+                                                                                                    "operation":  "true",
+                                                                                                    "singleValue":  true
+                                                                                                }
+                                                                               }
+                                                                           ],
+                                                            "combinator":  "and"
+                                                        }
+                                     },
+                      "notes":  "Failure path: when the content LLM call or its JSON parse fails, route to \u0027Assemble LLM Error Payload\u0027 instead of validating an empty package."
+                  },
+                  {
+                      "id":  "85aff232-e2cc-4934-a24d-b87f51bd87e7",
+                      "name":  "Return Pipeline Result",
+                      "type":  "n8n-nodes-base.noOp",
+                      "typeVersion":  1,
+                      "position":  [
+                                       3200,
+                                       300
+                                   ],
+                      "parameters":  {
+
+                                     },
+                      "notes":  "Single exit point. Every branch converges here so the sub-workflow returns exactly one item shaped as Mp02Success or Mp02Error."
+                  },
+                  {
+                      "id":  "6a4a5d87-959a-43f1-8176-6229d2795392",
+                      "name":  "Assemble Error Payload",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       2100,
+                                       660
+                                   ],
+                      "parameters":  {
+                                         "mode":  "runOnceForAllItems",
+                                         "jsCode":  "// Build a structured Mp02Error payload from whichever failure branch fired.\n// This is the single error exit: no-news, analyse-stage LLM failure, generate-stage LLM failure.\nconst req = $(\u0027Resolve Request Defaults\u0027).first().json;\nconst incoming = $input.first().json || {};\nlet code = \u0027NO_RELEVANT_NEWS\u0027;\nlet stage = \u0027collect\u0027;\nlet message = String(incoming.noNewsReason || \u0027No relevant property news was found in the selected window.\u0027);\nif (typeof incoming.insightError === \u0027string\u0027 \u0026\u0026 incoming.insightError) {\n  code = \u0027LLM_FAILED\u0027;\n  stage = \u0027analyse\u0027;\n  message = incoming.insightError;\n} else if (typeof incoming.contentError === \u0027string\u0027 \u0026\u0026 incoming.contentError) {\n  code = \u0027LLM_FAILED\u0027;\n  stage = \u0027generate\u0027;\n  message = incoming.contentError;\n} else if (incoming.error) {\n  code = \u0027INTERNAL_ERROR\u0027;\n  stage = null;\n  message = String((incoming.error \u0026\u0026 incoming.error.message) || incoming.error);\n}\nreturn [{ json: {\n  ok: false,\n  requestId: typeof req.requestId === \u0027string\u0027 \u0026\u0026 req.requestId ? req.requestId : null,\n  executionId: String($execution.id),\n  error: { code: code, stage: stage, message: String(message).slice(0, 900) }\n} }];"
+                                     },
+                      "notes":  "Single error exit. Emits the strict Mp02Error shape for a no-news result, an analyse-stage LLM failure or a generate-stage LLM failure."
+                  }
+              ],
+    "connections":  {
+                        "Pipeline Request":  {
+                                                 "main":  [
+                                                              [
+                                                                  {
+                                                                      "node":  "Resolve Request Defaults",
+                                                                      "type":  "main",
+                                                                      "index":  0
+                                                                  }
+                                                              ]
+                                                          ]
+                                             },
+                        "Resolve Request Defaults":  {
+                                                         "main":  [
+                                                                      [
+                                                                          {
+                                                                              "node":  "Emit Configured Sources",
+                                                                              "type":  "main",
+                                                                              "index":  0
+                                                                          }
+                                                                      ]
+                                                                  ]
+                                                     },
+                        "Fetch RSS Feed":  {
+                                               "main":  [
+                                                            [
+                                                                {
+                                                                    "node":  "Parse RSS XML",
+                                                                    "type":  "main",
+                                                                    "index":  0
+                                                                }
+                                                            ]
+                                                        ]
+                                           },
+                        "Parse RSS XML":  {
+                                              "main":  [
+                                                           [
+                                                               {
+                                                                   "node":  "Normalise And Score Articles",
+                                                                   "type":  "main",
+                                                                   "index":  0
+                                                               }
+                                                           ]
+                                                       ]
+                                          },
+                        "Filter And Deduplicate":  {
+                                                       "main":  [
+                                                                    [
+                                                                        {
+                                                                            "node":  "Select Strongest Opportunity",
+                                                                            "type":  "main",
+                                                                            "index":  0
+                                                                        }
+                                                                    ]
+                                                                ]
+                                                   },
+                        "Select Strongest Opportunity":  {
+                                                             "main":  [
+                                                                          [
+                                                                              {
+                                                                                  "node":  "Has Selected News?",
+                                                                                  "type":  "main",
+                                                                                  "index":  0
+                                                                              }
+                                                                          ]
+                                                                      ]
+                                                         },
+                        "Has Selected News?":  {
+                                                   "main":  [
+                                                                [
+                                                                    {
+                                                                        "node":  "Build Insight LLM Request",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ],
+                                                                [
+                                                                    {
+                                                                        "node":  "Assemble Error Payload",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ]
+                                                            ]
+                                               },
+                        "Build Insight LLM Request":  {
+                                                          "main":  [
+                                                                       [
+                                                                           {
+                                                                               "node":  "Analyze Market Insight",
+                                                                               "type":  "main",
+                                                                               "index":  0
+                                                                           }
+                                                                       ]
+                                                                   ]
+                                                      },
+                        "Analyze Market Insight":  {
+                                                       "main":  [
+                                                                    [
+                                                                        {
+                                                                            "node":  "Parse Insight JSON",
+                                                                            "type":  "main",
+                                                                            "index":  0
+                                                                        }
+                                                                    ]
+                                                                ]
+                                                   },
+                        "Parse Insight JSON":  {
+                                                   "main":  [
+                                                                [
+                                                                    {
+                                                                        "node":  "Insight Parsed OK?",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ]
+                                                            ]
+                                               },
+                        "Build Content LLM Request":  {
+                                                          "main":  [
+                                                                       [
+                                                                           {
+                                                                               "node":  "Generate Instagram Content",
+                                                                               "type":  "main",
+                                                                               "index":  0
+                                                                           }
+                                                                       ]
+                                                                   ]
+                                                      },
+                        "Generate Instagram Content":  {
+                                                           "main":  [
+                                                                        [
+                                                                            {
+                                                                                "node":  "Parse Content JSON",
+                                                                                "type":  "main",
+                                                                                "index":  0
+                                                                            }
+                                                                        ]
+                                                                    ]
+                                                       },
+                        "Parse Content JSON":  {
+                                                   "main":  [
+                                                                [
+                                                                    {
+                                                                        "node":  "Content Parsed OK?",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ]
+                                                            ]
+                                               },
+                        "Validate Generated Content":  {
+                                                           "main":  [
+                                                                        [
+                                                                            {
+                                                                                "node":  "Assemble Success Payload",
+                                                                                "type":  "main",
+                                                                                "index":  0
+                                                                            }
+                                                                        ]
+                                                                    ]
+                                                       },
+                        "Emit Configured Sources":  {
+                                                        "main":  [
+                                                                     [
+                                                                         {
+                                                                             "node":  "Fetch RSS Feed",
+                                                                             "type":  "main",
+                                                                             "index":  0
+                                                                         }
+                                                                     ]
+                                                                 ]
+                                                    },
+                        "Normalise And Score Articles":  {
+                                                             "main":  [
+                                                                          [
+                                                                              {
+                                                                                  "node":  "Collect All Articles",
+                                                                                  "type":  "main",
+                                                                                  "index":  0
+                                                                              }
+                                                                          ]
+                                                                      ]
+                                                         },
+                        "Collect All Articles":  {
+                                                     "main":  [
+                                                                  [
+                                                                      {
+                                                                          "node":  "Filter And Deduplicate",
+                                                                          "type":  "main",
+                                                                          "index":  0
+                                                                      }
+                                                                  ]
+                                                              ]
+                                                 },
+                        "Insight Parsed OK?":  {
+                                                   "main":  [
+                                                                [
+                                                                    {
+                                                                        "node":  "Build Content LLM Request",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ],
+                                                                [
+                                                                    {
+                                                                        "node":  "Assemble Error Payload",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ]
+                                                            ]
+                                               },
+                        "Content Parsed OK?":  {
+                                                   "main":  [
+                                                                [
+                                                                    {
+                                                                        "node":  "Validate Generated Content",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ],
+                                                                [
+                                                                    {
+                                                                        "node":  "Assemble Error Payload",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ]
+                                                            ]
+                                               },
+                        "Assemble Success Payload":  {
+                                                         "main":  [
+                                                                      [
+                                                                          {
+                                                                              "node":  "Return Pipeline Result",
+                                                                              "type":  "main",
+                                                                              "index":  0
+                                                                          }
+                                                                      ]
+                                                                  ]
+                                                     },
+                        "Assemble Error Payload":  {
+                                                       "main":  [
+                                                                    [
+                                                                        {
+                                                                            "node":  "Return Pipeline Result",
+                                                                            "type":  "main",
+                                                                            "index":  0
+                                                                        }
+                                                                    ]
+                                                                ]
+                                                   }
+                    },
+    "settings":  {
+                     "executionOrder":  "v1",
+                     "executionTimeout":  300,
+                     "saveDataErrorExecution":  "all",
+                     "saveDataSuccessExecution":  "all",
+                     "availableInMCP":  true
+                 },
+    "active":  false,
+    "description":  "MarketPulse core pipeline: collects configured RSS sources, normalises, filters, dedupes, ranks, selects the strongest opportunity, runs LLM insight + Instagram generation, validates, and returns structured JSON.",
+    "nodeGroups":  [
+                       {
+                           "id":  "8a382b5b-2e3a-4029-a711-2de9349fc036",
+                           "name":  "Collect, filter and rank",
+                           "nodeNames":  [
+                                             "Resolve Request Defaults",
+                                             "Emit Configured Sources",
+                                             "Fetch RSS Feed",
+                                             "Parse RSS XML",
+                                             "Normalise And Score Articles",
+                                             "Collect All Articles",
+                                             "Filter And Deduplicate",
+                                             "Select Strongest Opportunity",
+                                             "Has Selected News?"
+                                         ],
+                           "description":  "Clamps the request, fetches every configured feed, normalises to the NewsItem contract, drops irrelevant/duplicate items and picks one winner."
+                       },
+                       {
+                           "id":  "1e0526df-5ff8-4f39-9c2c-3f13a0d5b7a8",
+                           "name":  "Validate and assemble success",
+                           "nodeNames":  [
+                                             "Validate Generated Content",
+                                             "Assemble Success Payload"
+                                         ],
+                           "description":  "Factual and editorial validation, then assembly of the strict Mp02Success payload."
+                       },
+                       {
+                           "id":  "26a4cd25-6d41-4371-a20a-bb4729d101e9",
+                           "name":  "Market insight",
+                           "nodeNames":  [
+                                             "Build Insight LLM Request",
+                                             "Analyze Market Insight",
+                                             "Parse Insight JSON",
+                                             "Insight Parsed OK?"
+                                         ],
+                           "description":  "Builds the chat-completions request, calls the configured LLM and enforces the InsightAnalysis contract with an explicit failure gate."
+                       },
+                       {
+                           "id":  "16d22eca-a6ef-48f4-85fd-6eccc5ce4fd2",
+                           "name":  "Instagram content",
+                           "nodeNames":  [
+                                             "Build Content LLM Request",
+                                             "Generate Instagram Content",
+                                             "Parse Content JSON",
+                                             "Content Parsed OK?"
+                                         ],
+                           "description":  "Turns the insight into the Instagram package and enforces the GeneratedContentBody contract with an explicit failure gate."
+                       }
+                   ],
+    "meta":  {
+                 "aiBuilderAssisted":  true,
+                 "builderVariant":  "mcp"
+             }
+}
