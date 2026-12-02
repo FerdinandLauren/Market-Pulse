@@ -1,0 +1,56 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Next.js
+.next/
+out/
+build/
+dist/
+
+# Environment — never commit real credentials
+.env
+.env.local
+.env.*.local
+.env.development.local
+.env.production.local
+
+# Database
+data/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Test / coverage
+coverage/
+.nyc_output/
+
+# Playwright
+.playwright-mcp/
+test-results/
+playwright-report/
+blob-report/
+storage-state.json
+*storage-state*.json
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+
+# Logs
+*.log
+npm-debug.log*
+logs/
+tmp/
+.tmp/
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
+# Local agent scratch
+.ai-team/COST_POLICY.yaml
