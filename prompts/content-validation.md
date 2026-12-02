@@ -89,6 +89,9 @@ Produce a single JSON object matching the ContentValidation schema. No prose out
 
 ## OUTPUT SCHEMA
 
+Return EXACTLY this object. Use these exact key names — do not rename, flatten, or
+restructure them. Do not add keys. Do not wrap it in another object.
+
 ```json
 {
   "overallScore": 0,
@@ -105,10 +108,20 @@ Produce a single JSON object matching the ContentValidation schema. No prose out
   "warnings": ["string"],
   "unsupportedClaims": ["string — the claim, verbatim, and why it is unsupported"],
   "suggestedCorrections": ["string — quote the text, give the replacement"],
-  "approvalRecommendation": "approve | needs-revision | reject",
+  "approvalRecommendation": "approve",
   "blockingIssues": false
 }
 ```
+
+Shape rules:
+
+- `checks` is ONE object with exactly those eight keys. Do not return a flat list of
+  checks, and do not omit any of the eight.
+- Each check is an object with `score` (integer 0–100) and `note` (string).
+- `approvalRecommendation` must be exactly one of `approve`, `needs-revision`, `reject`.
+  Lowercase, with the hyphen. Never `Approved`, `pass`, or `true`.
+- `blockingIssues` is a JSON boolean, not a string.
+- All three list fields are arrays of strings. Empty arrays are allowed.
 
 ### What each check means
 

@@ -56,14 +56,6 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const USER_AGENT =
   "MarketPulseBot/1.0 (+portfolio project; property news aggregation; contact via repository)";
 
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return "unknown";
-  }
-}
-
 /**
  * Derive the original publisher for an item.
  *
@@ -141,6 +133,8 @@ export async function collectNews(options: CollectOptions): Promise<CollectResul
 
   const reports: SourceReport[] = [];
   const normalised: NewsItem[] = [];
+  /** Which item ids each feed contributed, so per-source counts survive ranking. */
+  const keptIdsBySource = new Map<string, Set<string>>();
 
   // Fetch every source concurrently; one failure must not sink the run.
   const settled = await Promise.allSettled(
@@ -189,6 +183,8 @@ export async function collectNews(options: CollectOptions): Promise<CollectResul
       continue;
     }
 
+    let keptThisSource = 0;
+
     for (const entry of raw) {
       if (!entry.title) continue;
 
@@ -211,10 +207,12 @@ export async function collectNews(options: CollectOptions): Promise<CollectResul
 
       const { publisher, credibility } = resolvePublisher(source, entry.sourceName);
 
+      const itemId = dedupeHash(link, entry.title);
+
       // Aggregator URLs are redirects; keep the aggregator URL as the verifiable link but
       // record the original publisher name, never claiming the aggregator wrote it.
       normalised.push({
-        id: dedupeHash(link, entry.title),
+        id: itemId,
         title: entry.title.slice(0, 300),
         publisher: publisher.slice(0, 120),
         url: link,
@@ -229,12 +227,21 @@ export async function collectNews(options: CollectOptions): Promise<CollectResul
         // here beyond what the feed metadata itself contains.
         facts: [],
         isRelevant: true,
-        dedupeHash: dedupeHash(link, entry.title),
+        dedupeHash: itemId,
       });
+
+      keptThisSource += 1;
+
+      const ids = keptIdsBySource.get(source.feedUrl) ?? new Set<string>();
+      ids.add(itemId);
+      keptIdsBySource.set(source.feedUrl, ids);
     }
 
     report.status = "ok";
-    report.keptCount = normalised.length;
+    // Count only the items this source contributed. Using `normalised.length` here
+    // reported a running total across all sources, which is not what a per-source
+    // report means.
+    report.keptCount = keptThisSource;
     reports.push(report);
   }
 
@@ -254,14 +261,21 @@ export async function collectNews(options: CollectOptions): Promise<CollectResul
     })
     .slice(0, maxItems);
 
-  // Per-source kept counts, now that ranking has trimmed the batch.
-  const keptByUrl = new Map<string, number>();
+  // Per-source kept counts after ranking, keyed by item identity rather than by URL host.
+  // Host matching silently reported 0 whenever a feed's items lived on a different host
+  // than the feed itself (common: rss.publisher.com serving publisher.com articles).
+  const sourceIdByItemId = new Map<string, string>();
+  for (const [sourceId, itemIds] of keptIdsBySource) {
+    for (const itemId of itemIds) sourceIdByItemId.set(itemId, sourceId);
+  }
+  const rankedBySource = new Map<string, number>();
   for (const item of ranked) {
-    const host = hostOf(item.url);
-    keptByUrl.set(host, (keptByUrl.get(host) ?? 0) + 1);
+    const sourceId = sourceIdByItemId.get(item.id);
+    if (!sourceId) continue;
+    rankedBySource.set(sourceId, (rankedBySource.get(sourceId) ?? 0) + 1);
   }
   for (const report of reports) {
-    report.keptCount = keptByUrl.get(hostOf(report.feedUrl)) ?? 0;
+    report.keptCount = rankedBySource.get(report.feedUrl) ?? 0;
   }
 
   return {

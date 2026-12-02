@@ -102,12 +102,44 @@ FORMAT DEFINITIONS
 - educational-caption: a longer caption built to be saved and re-read.
 
 TONE DEFINITIONS
-- conversational: like explaining to a friend.
-- authoritative: measured, expert, calm.
-- friendly-educator: warm and patient, zero condescension.
-- sharp-witted: dry, precise, one good line rather than five jokes.
+- educational: teaches one concrete thing, patient, assumes no prior knowledge.
+- conversational: like explaining to a friend, second person, plain words.
+- authoritative: measured and expert, calm, no hedging and no hype.
+- reassuring: names the reader's worry, then gives them something solid to hold.
+- plain-spoken: short sentences, no jargon, states the thing directly.
 
-Produce a single JSON object matching the GeneratedContent schema. No prose outside the JSON.
+---
+
+### REQUIRED RESPONSE SHAPE
+
+Return EXACTLY this object. Use these exact key names — do not rename, translate, or
+restructure them. Do not add keys. Do not wrap the object in another object.
+
+{
+  "contentTitle": "internal title, max 80 chars, English is fine",
+  "angle": "the editorial angle in one sentence",
+  "audienceInsight": "Indonesian — the reader's situation this speaks to",
+  "hook": "Indonesian — the first two lines of the caption",
+  "caption": "Indonesian — the full caption, with natural line breaks",
+  "carousel": [
+    { "index": 1, "heading": "max 6 words", "body": "Indonesian, 1-2 sentences" }
+  ],
+  "cta": "Indonesian — one specific action, no hard sell",
+  "hashtags": ["properti", "kpr"],
+  "sources": [{ "publisher": "string", "url": "string", "publishedAt": "ISO-8601 or null" }]
+}
+
+Rules for this shape:
+
+- `carousel` — the key is `carousel`, NOT `slides`. It holds 5 to 7 entries. `index` starts
+  at 1 and increases by 1. Every entry has `heading` and `body`.
+- `hashtags` — a flat array of bare words. No `#` prefix. 8 to 12 entries.
+- `sources` — an array of objects, NOT a single `source` object.
+- `contentTitle`, `angle` and `audienceInsight` are required. They are the internal
+  editorial brief, separate from the reader-facing `hook` and `caption`.
+- `caption` must end with a source line naming the publisher.
+
+Produce a single JSON object matching this shape. No prose outside the JSON.
 ```
 
 ---

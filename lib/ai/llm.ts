@@ -86,20 +86,34 @@ export async function loadPrompt(name: "news-analysis" | "instagram-generation" 
 }
 
 /**
- * Extract the SYSTEM block and the USER TEMPLATE from a prompt Markdown file.
- * The files are structured so this is reliable: `## SYSTEM` then `## USER TEMPLATE`
- * (or `## OUTPUT SCHEMA` when there is no template).
+ * Extract the SYSTEM block and the user-facing prompt body from a prompt Markdown file.
+ *
+ * The template is everything from `## USER TEMPLATE` to the end of the file, minus any
+ * `## WORKED EXAMPLE` section (which is tone guidance for humans, not model input).
+ *
+ * This deliberately does NOT stop at the next `##` heading. An earlier version did, and
+ * it silently dropped the `## OUTPUT SCHEMA` section — so the model was told to "match a
+ * schema" it was never shown. Tests/contract.test.ts asserts the schema keys are present.
  */
 export function splitPrompt(markdown: string): { system: string; template: string } {
   const systemMatch = markdown.match(/##\s+SYSTEM\s*\n([\s\S]*?)(?=\n##\s+|$)/);
-  const templateMatch = markdown.match(
-    /##\s+(?:USER TEMPLATE|OUTPUT SCHEMA)\s*\n([\s\S]*?)(?=\n##\s+|$)/,
-  );
-
   const system = (systemMatch?.[1] ?? markdown).trim();
-  const template = (templateMatch?.[1] ?? "").trim();
 
-  return { system, template };
+  const templateStart = markdown.search(/\n##\s+USER TEMPLATE\s*\n/);
+  if (templateStart < 0) {
+    return { system, template: "" };
+  }
+
+  let body = markdown.slice(templateStart);
+
+  // Drop the human-only worked example if present.
+  const workedExample = body.search(/\n##\s+WORKED EXAMPLE/);
+  if (workedExample >= 0) body = body.slice(0, workedExample);
+
+  // Drop the trailing horizontal rule that separates sections in these files.
+  body = body.replace(/\n+---\s*$/, "");
+
+  return { system, template: body.trim() };
 }
 
 /** Replace `{{key}}` placeholders. Unknown placeholders are left intact so a mistake is visible. */
@@ -227,4 +241,61 @@ export async function chat(options: ChatOptions): Promise<string> {
 export async function chatJson(options: ChatOptions): Promise<unknown> {
   const raw = await chat(options);
   return extractJson(raw);
+}
+
+/**
+ * Call the model, validate, and give it one chance to repair.
+ *
+ * Models reliably produce *almost* valid JSON — a missing key, an extra field, a slide
+ * index off by one. Failing the whole run for that is a poor trade; feeding the exact
+ * validation errors back once fixes it in practice. A second failure is fatal, because
+ * after that we are guessing.
+ */
+export async function chatJsonValidated<T>(options: {
+  config: LlmConfig;
+  system: string;
+  user: string;
+  /** Must throw on invalid input, returning T on success. */
+  parse: (value: unknown) => T;
+  fetchImpl?: typeof fetch;
+  maxAttempts?: number;
+}): Promise<T> {
+  const { config, system, user, parse, fetchImpl, maxAttempts = 2 } = options;
+
+  let lastError: unknown = null;
+  let currentUser = user;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const raw = await chat({ config, system, user: currentUser, fetchImpl });
+
+    try {
+      return parse(extractJson(raw));
+    } catch (error) {
+      lastError = error;
+
+      if (attempt === maxAttempts) break;
+
+      const detail =
+        error instanceof Error && "issues" in error
+          ? JSON.stringify((error as { issues: unknown }).issues, null, 2)
+          : error instanceof Error
+            ? error.message
+            : String(error);
+
+      currentUser = `${user}
+
+---
+YOUR PREVIOUS RESPONSE WAS INVALID.
+
+Validation errors:
+${detail.slice(0, 2000)}
+
+Return the corrected JSON object only. Every required field must be present, no extra
+fields are allowed, and values must respect the stated limits.`;
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new LlmOutputError("Model response failed validation after a repair attempt", "");
 }

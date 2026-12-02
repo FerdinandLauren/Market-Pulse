@@ -198,6 +198,7 @@ describe("parseMp02Body", () => {
   it("rejects an HTML error page", () => {
     const result = parseMp02Body("<html>502 Bad Gateway</html>");
     expect(result.success).toBe(false);
+    if (result.success) throw new Error("expected failure");
     expect(result.issues[0].message).toMatch(/not valid JSON/i);
   });
 
@@ -211,6 +212,7 @@ describe("parseMp02Body", () => {
       JSON.stringify({ ...validSuccess, selectedNewsItemId: "missing" }),
     );
     expect(result.success).toBe(false);
+    if (result.success) throw new Error("expected failure");
     expect(result.issues.some((issue) => issue.path.includes("selectedNewsItemId"))).toBe(true);
   });
 
@@ -225,6 +227,7 @@ describe("parseMp02Body", () => {
     );
 
     expect(result.success).toBe(false);
+    if (result.success) throw new Error("expected failure");
     expect(result.data?.error.code).toBe("LLM_FAILED");
   });
 

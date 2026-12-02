@@ -1,7 +1,7 @@
 ---
 description: MarketPulse frontend engineer. Builds the Next.js App Router interface — dashboard, news intelligence, content studio, review, library, settings. Functional UI against real backend contracts, never mockups.
 mode: subagent
-model: vikey/xiaomi/mimo-v2.6-pro
+model: vikey/deepseek/deepseek-v4.1-flash-1017
 temperature: 0.3
 steps: 40
 color: "#0ea5e9"

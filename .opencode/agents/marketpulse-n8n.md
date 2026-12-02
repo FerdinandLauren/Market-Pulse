@@ -1,9 +1,9 @@
 ---
 description: MarketPulse n8n automation engineer. Builds real n8n Cloud workflows via the n8n MCP — news collection, filtering, AI pipeline, webhook API, weekly scheduler. Verifies every workflow by reading it back.
 mode: subagent
-model: vikey/glm/glm-5.3-flash
+model: vikey/deepseek/deepseek-v4.1-flash-1017
 temperature: 0.2
-steps: 40
+steps: 60
 color: "#f59e0b"
 permissions:
   - action: "*"

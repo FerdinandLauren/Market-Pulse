@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { evaluateApprovalGate } from "@/lib/approval-gate";
 import { getContentDetail, latestAiValidation, recordHumanReview } from "@/lib/repo";
 import { REVIEW_DECISIONS } from "@/lib/types";
 import { apiError, guard, parseBody } from "@/lib/api";
@@ -28,17 +29,14 @@ export async function POST(
       return apiError("NOT_FOUND", `No content with id ${id}`);
     }
 
-    // Server-side gate: a human cannot approve content that failed factual validation.
-    // This is enforced here, not in the UI, because the UI is not a security boundary.
+    // Server-side gate: a human cannot approve content that has no validation, failed
+    // factual validation, or was recommended for rejection. This is enforced here, not in
+    // the UI, because the UI is not a security boundary. The rule itself lives in
+    // lib/approval-gate.ts so it can be tested without HTTP.
     if (parsed.data.decision === "approved") {
-      const validation = latestAiValidation(id);
-      if (validation?.blockingIssues) {
-        return apiError(
-          "BLOCKED_BY_VALIDATION",
-          "This content has unresolved factual problems and cannot be approved. " +
-            `Unsupported claims: ${validation.unsupportedClaims.length}. ` +
-            "Fix the content or request changes.",
-        );
+      const gate = evaluateApprovalGate(latestAiValidation(id));
+      if (!gate.allowed) {
+        return apiError(gate.code ?? "BLOCKED_BY_VALIDATION", gate.message ?? "Blocked by validation");
       }
     }
 

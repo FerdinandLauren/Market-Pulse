@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "news:collect": "node --experimental-strip-types scripts/collect-news.ts"
+    "test:live": "vitest run --config vitest.live.config.ts"
   },
   "dependencies": {
     "next": "16.4.6",

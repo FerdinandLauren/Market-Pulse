@@ -605,6 +605,24 @@ export const EDITABLE_CONTENT_COLUMNS = {
 
 export type EditableContentField = keyof typeof EDITABLE_CONTENT_COLUMNS;
 
+/**
+ * Fields that carry factual claims shown to readers. Changing any of them invalidates a
+ * previous human approval, because that approval was granted to a specific wording, not to
+ * the record as a container.
+ *
+ * `hashtags` is deliberately NOT in this set: a hashtag is a discovery label, not a factual
+ * claim, so re-tagging already-approved content must not send it back to review.
+ */
+const FACTUAL_CONTENT_FIELDS: ReadonlySet<EditableContentField> = new Set<EditableContentField>([
+  "contentTitle",
+  "hook",
+  "caption",
+  "cta",
+  "carousel",
+  "angle",
+  "audienceInsight",
+]);
+
 export function updateContentFields(
   id: string,
   fields: Partial<Record<EditableContentField, unknown>>,
@@ -621,6 +639,13 @@ export function updateContentFields(
   for (const [key, value] of entries) {
     sets.push(`${EDITABLE_CONTENT_COLUMNS[key]} = ?`);
     params.push(toSql(Array.isArray(value) ? JSON.stringify(value) : value));
+  }
+
+  // Same statement as the edit, so an approved row can never be observed holding new
+  // factual text while still claiming approval.
+  if (entries.some(([key]) => FACTUAL_CONTENT_FIELDS.has(key))) {
+    sets.push("status = ?");
+    params.push(toSql("needs-review"));
   }
 
   sets.push("updated_at = ?");
@@ -676,12 +701,33 @@ export function listReviews(contentId: string): ReviewView[] {
   }));
 }
 
+/**
+ * The latest AI validation for a piece of content, or null when it is stale.
+ *
+ * A validation only describes the exact text it was run against. Once a human has acted on
+ * the content (approving, requesting changes, rejecting), that validation no longer speaks
+ * for what a reviewer is looking at, so it must not be used to gate anything. Staleness is
+ * derived from rows that already exist — `content_reviews.reviewer` and `.created_at` — so
+ * no schema change is needed. `rowid` only breaks ties between rows written in the same
+ * millisecond, preserving true insertion order.
+ */
 export function latestAiValidation(contentId: string): ContentValidation | null {
   const row = getDb()
     .prepare(
-      `SELECT validation FROM content_reviews
-       WHERE content_id = ? AND reviewer = 'ai' AND validation IS NOT NULL
-       ORDER BY created_at DESC LIMIT 1`,
+      `SELECT ai.validation AS validation
+       FROM content_reviews AS ai
+       WHERE ai.content_id = ? AND ai.reviewer = 'ai' AND ai.validation IS NOT NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM content_reviews AS human
+           WHERE human.content_id = ai.content_id
+             AND human.reviewer = 'human'
+             AND (
+               human.created_at > ai.created_at
+               OR (human.created_at = ai.created_at AND human.rowid > ai.rowid)
+             )
+         )
+       ORDER BY ai.created_at DESC, ai.rowid DESC
+       LIMIT 1`,
     )
     .get(toSql(contentId)) as { validation: string } | undefined;
   return row ? (JSON.parse(row.validation) as ContentValidation) : null;

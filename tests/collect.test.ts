@@ -269,4 +269,75 @@ describe("collectNews", () => {
 
     expect(result.items).toHaveLength(3);
   });
+
+  it("reports a per-source kept count, not a running total", async () => {
+    // Two feeds, different item counts. The bug this guards against reported the
+    // cumulative array length, so the first feed's count leaked into the second's.
+    const feedA = FEED(
+      item(
+        "Harga Rumah Naik di Jakarta Selatan",
+        "https://a.com/1",
+        "Mon, 01 Dec 2026 08:00:00 GMT",
+        "Harga properti naik di Jakarta selatan.",
+      ) +
+        item(
+          "KPR Subsidi Diperluas untuk Pembeli Pertama",
+          "https://a.com/2",
+          "Mon, 01 Dec 2026 08:00:00 GMT",
+          "Program KPR subsidi menurunkan uang muka.",
+        ),
+    );
+    const feedB = FEED(
+      item(
+        "Apartemen Compact Makin Diminati Anak Muda",
+        "https://b.com/1",
+        "Mon, 01 Dec 2026 08:00:00 GMT",
+        "Pengembang membangun unit hunian compact.",
+      ),
+    );
+
+    const result = await collectNews({
+      sources: [
+        { publisher: "A", feedUrl: "https://a.com/rss", credibility: "major-publisher" },
+        { publisher: "B", feedUrl: "https://b.com/rss", credibility: "major-publisher" },
+      ],
+      freshnessWindowDays: 30,
+      fetchImpl: stubFetch({ "https://a.com/rss": feedA, "https://b.com/rss": feedB }),
+      now: NOW,
+    });
+
+    const a = result.reports.find((report) => report.publisher === "A");
+    const b = result.reports.find((report) => report.publisher === "B");
+    expect(a?.keptCount).toBe(2);
+    expect(b?.keptCount).toBe(1);
+    expect(a?.keptCount).not.toBe(b?.keptCount);
+  });
+
+  it("counts a source's items even when its articles live on a different host", async () => {
+    // Feed on rss.example.com, articles on example.com. Host-matching reported 0 here.
+    const body = FEED(
+      item(
+        "Harga Properti Naik Menurut Survei Terbaru",
+        "https://example.com/artikel-1",
+        "Mon, 01 Dec 2026 08:00:00 GMT",
+        "Survei harga properti menunjukkan kenaikan.",
+      ),
+    );
+
+    const result = await collectNews({
+      sources: [
+        {
+          publisher: "Cross-host",
+          feedUrl: "https://rss.example.com/feed",
+          credibility: "major-publisher",
+        },
+      ],
+      freshnessWindowDays: 30,
+      fetchImpl: stubFetch({ "https://rss.example.com/feed": body }),
+      now: NOW,
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.reports[0].keptCount).toBe(1);
+  });
 });

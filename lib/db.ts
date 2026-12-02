@@ -33,7 +33,13 @@ export function fromSqlBool(value: unknown): boolean {
 
 function resolveDbPath(): string {
   const configured = process.env.MARKETPULSE_DB_PATH?.trim();
-  if (configured) return path.isAbsolute(configured) ? configured : path.join(process.cwd(), configured);
+  if (configured) {
+    // Absolute overrides are honoured as-is; a bare filename is scoped under data/ so the
+    // bundler can trace a static directory rather than the whole project.
+    return path.isAbsolute(configured)
+      ? configured
+      : path.join(process.cwd(), "data", configured);
+  }
   return DEFAULT_DB_PATH;
 }
 
