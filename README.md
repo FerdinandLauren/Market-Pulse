@@ -1,7 +1,7 @@
 # MarketPulse
 
-An AI-powered property-news intelligence and Instagram content workbench for the
-Indonesian property market.
+A property-news intelligence and Instagram content workbench for the Indonesian
+property market.
 
 MarketPulse collects recent Indonesian property news, judges what actually matters to
 first-time home buyers, turns one story into a structured Instagram content package, and
